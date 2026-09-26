@@ -9,6 +9,7 @@
 #include <Extender/Client/IMGUI/IMGUI.h>
 #include <Extender/Client/IMGUI/Objects.h>
 #include <SDL_events.h>
+#include <Extender/Client/Speech.h>
 
 #include <Lua/Client/ClientEntityReplicationEvents.inl>
 
@@ -81,6 +82,7 @@ ClientState::~ClientState()
 
 void ClientState::Initialize()
 {
+    bg3se::speech::Stop();
     State::Initialize();
 
     StackCheck _(L, 0);

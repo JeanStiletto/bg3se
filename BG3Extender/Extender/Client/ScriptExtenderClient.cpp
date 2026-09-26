@@ -1,5 +1,6 @@
 #include <stdafx.h>
 #include <Extender/Client/ScriptExtenderClient.h>
+#include <Extender/Client/Speech.h>
 #include <GameDefinitions/Stats/Cache.h>
 #include <Extender/ScriptExtender.h>
 #include <Extender/Version.h>
@@ -141,6 +142,11 @@ void CleanupSanityCheck()
 
 void ScriptExtender::OnGameStateChanged(GameState fromState, GameState toState)
 {
+    if (toState == GameState::Exit) {
+        bg3se::speech::Shutdown();
+    } else if (toState == GameState::UnloadSession || toState == GameState::UnloadModule) {
+        bg3se::speech::Stop();
+    }
     if (gExtender->GetConfig().SendCrashReports) {
         // We need to initialize the crash reporter after the game engine has started,
         // otherwise the game will overwrite the top level exception filter

@@ -29,6 +29,7 @@
 #include <Lua/Libs/ClientTemplate.inl>
 #include <Lua/Libs/ClientAudio.inl>
 #include <Lua/Libs/ClientInput.inl>
+#include <Lua/Libs/ClientSpeech.inl>
 #include <Lua/Libs/ClientUI/Module.inl>
 #include <Lua/Libs/ClientIMGUI.inl>
 
@@ -41,6 +42,7 @@ void RegisterClientLibraries()
     level::RegisterLevelLibClient();
     audio::RegisterAudioLib();
     input::RegisterInputLib();
+    speech::RegisterSpeechLib();
     ui::RegisterUILib();
     imgui::RegisterIMGUILib();
 }

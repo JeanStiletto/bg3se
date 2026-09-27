@@ -1056,6 +1056,31 @@
         Symbol="Noesis__VisualTreeHelper__HitTest" />
     </Mapping>
 
+    <Mapping Name="Noesis::UIElement::Focus" AllowFail="true">
+      @target 48 89 5c 24 08 48 89 74 24 10 57 b8 20 00 00 00 e8 ?? ?? ?? ?? 48 2b e0 48 8b f9 0f b6 f2 33 c9 e8 ?? ?? ?? ?? 48 8b d7 48 8b c8
+      <Target Type="Absolute" Offset="@target" Symbol="Noesis__UIElement__Focus" />
+    </Mapping>
+
+    <Mapping Name="Noesis::UIElement::RaiseEvent" AllowFail="true">
+      @target 48 89 5c 24 18 55 56 57 b8 40 04 00 00 e8 ?? ?? ?? ?? 48 2b e0 48 8b 05 ?? ?? ?? ?? 48 33 c4 48 89 84 24 30 04 00 00 48 8b f2 80 7a 10 00
+      <Target Type="Absolute" Offset="@target" Symbol="Noesis__UIElement__RaiseEvent" />
+    </Mapping>
+
+    <Mapping Name="Noesis::FrameworkElement::BringIntoView" AllowFail="true">
+      @target b8 58 00 00 00 e8 ?? ?? ?? ?? 48 2b e0 48 8b 05 ?? ?? ?? ?? 48 8d 54 24 20 0f 57 c0 48 89 44 24 28 0f 11 44 24 40 48 89 4c 24 20 c6 44 24 30 00 48 89 4c 24 38
+      <Target Type="Absolute" Offset="@target" Symbol="Noesis__FrameworkElement__BringIntoView" />
+    </Mapping>
+
+    <Mapping Name="Noesis::ItemsControl::BringItemIntoView" AllowFail="true">
+      @target 48 89 5c 24 08 48 89 74 24 10 57 b8 20 00 00 00 e8 ?? ?? ?? ?? 48 2b e0 48 8b f2 48 8b f9 e8 ?? ?? ?? ?? 48 8b 8f 78 02 00 00 48 8b d6 e8 ?? ?? ?? ?? 48 8b d8 48 85 c0
+      <Target Type="Absolute" Offset="@target" Symbol="Noesis__ItemsControl__BringItemIntoView" />
+    </Mapping>
+
+    <Mapping Name="Noesis::MouseEventArgs::MouseEventArgs" AllowFail="true">
+      @target 48 89 5c 24 10 57 b8 20 00 00 00 e8 ?? ?? ?? ?? 48 2b e0 33 c0 48 89 11 48 89 41 18 48 8b f9 4c 89 41 08 48 8b da c6 41 10 00 33 c9
+      <Target Type="Absolute" Offset="@target" Symbol="Noesis__MouseEventArgs__Ctor" />
+    </Mapping>
+
     <!-- Sigs: exposed as "IsReachable" -->
     <Mapping Name="eoc::AiGrid::FindPath">
       48 8b 83 a8 01 00 00 // mov     rax, [rbx+1A8h]

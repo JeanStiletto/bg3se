@@ -10,6 +10,7 @@
 #include <Extender/Client/IMGUI/Objects.h>
 #include <SDL_events.h>
 #include <Extender/Client/Speech.h>
+#include <Extender/Client/GraphInput.h>
 
 #include <Lua/Client/ClientEntityReplicationEvents.inl>
 
@@ -63,6 +64,7 @@ ClientState::ClientState(ExtensionState& state, uint32_t generationId)
 
 ClientState::~ClientState()
 {
+    bg3se::graph::GetInput().Reset();
     auto & sym = GetStaticSymbols();
 
     ecl::lua::ui::ReleasePropertyChangeHandlers(L);
@@ -82,6 +84,7 @@ ClientState::~ClientState()
 
 void ClientState::Initialize()
 {
+    bg3se::graph::GetInput().Reset();
     bg3se::speech::Stop();
     State::Initialize();
 
@@ -105,6 +108,7 @@ bool ClientState::IsClient()
 
 void ClientState::OnUpdate(GameTime const& time)
 {
+    bg3se::graph::UpdateScope graphUpdate;
     State::OnUpdate(time);
     replicationHooks_.PostUpdate();
     deferredUIEvents_.PostUpdate();

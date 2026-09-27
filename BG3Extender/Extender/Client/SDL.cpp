@@ -1,6 +1,7 @@
 #include <stdafx.h>
 #include <Extender/ScriptExtender.h>
 #include <Extender/Client/SDLManager.h>
+#include <Extender/Client/GraphInput.h>
 #include <CoreLib/Wrappers.h>
 #include <imgui.h>
 #include <backends/imgui_impl_sdl2.h>
@@ -106,6 +107,18 @@ int SDLManager::SDLPollEventSEH(SDL_Event* event, int result)
 
 int SDLManager::SDLPollEventInternal(SDL_Event* event, int result)
 {
+    if (result != 1 || event == nullptr) return result;
+    if (event->type == SDL_CONTROLLERBUTTONDOWN
+        || (event->type == SDL_CONTROLLERAXISMOTION
+            && (event->caxis.value > 16000 || event->caxis.value < -16000))) {
+        graph::GetInput().ControllerInput();
+    }
+    if (event->type == SDL_WINDOWEVENT) {
+        if (event->window.event == SDL_WINDOWEVENT_FOCUS_LOST)
+            graph::GetInput().WindowFocus(false);
+        else if (event->window.event == SDL_WINDOWEVENT_FOCUS_GAINED)
+            graph::GetInput().WindowFocus(true);
+    }
     gExtender->OnSDLEvent(event);
 
     if (enableUI_ && result == 1) {
@@ -122,6 +135,17 @@ int SDLManager::SDLPollEventInternal(SDL_Event* event, int result)
 
         if (io.WantCaptureMouse
             && (event->type == SDL_MOUSEMOTION || event->type == SDL_MOUSEBUTTONDOWN || event->type == SDL_MOUSEBUTTONUP || event->type == SDL_MOUSEWHEEL)) {
+            result = 0;
+        }
+    }
+
+    if (result == 0) graph::GetInput().Reset(); // SE console/ImGui owns input
+    if (event->type == SDL_KEYDOWN || event->type == SDL_KEYUP) {
+        auto modifiers = event->key.keysym.mod;
+        if (graph::GetInput().Process(event->key.keysym.scancode,
+            event->type == SDL_KEYDOWN, event->key.repeat != 0,
+            (modifiers & KMOD_SHIFT) != 0,
+            (modifiers & (KMOD_CTRL | KMOD_ALT | KMOD_GUI | KMOD_MODE)) != 0)) {
             result = 0;
         }
     }

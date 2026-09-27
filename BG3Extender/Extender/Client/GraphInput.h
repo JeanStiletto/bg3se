@@ -1,0 +1,137 @@
+#pragma once
+
+#include <array>
+#include <chrono>
+#include <cstdint>
+#include <deque>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <utility>
+
+namespace bg3se::graph {
+
+// SDL capture contains no Lua or game objects. The client update renews a short
+// lease; a failed/reloaded script cannot leave a permanent keyboard grab.
+class Input {
+public:
+    using Clock = std::chrono::steady_clock;
+    using Time = Clock::time_point;
+    using Keys = std::array<bool, 512>;
+    struct Event { std::string Context; int Key; bool Shift; };
+    static constexpr auto Lease = std::chrono::milliseconds(500);
+    static constexpr size_t Capacity = 32;
+
+    bool Publish(std::string context, Keys keys, Time now = Clock::now()) {
+        std::lock_guard lock(mutex_);
+        Expire(now);
+        if (!focused_ || !keyboardMode_) return false;
+        if (context != context_ || keys != keys_) {
+            queue_.clear();
+            ++generation_;
+            context_ = std::move(context);
+            keys_ = keys;
+        }
+        deadline_ = now + Lease;
+        return !context_.empty();
+    }
+
+    void Reset() {
+        std::lock_guard lock(mutex_);
+        Clear(); // retain pressed-key ownership until the matching release
+    }
+
+    void WindowFocus(bool focused) {
+        std::lock_guard lock(mutex_);
+        focused_ = focused;
+        Clear();
+        down_.fill(false);
+        captured_.fill(false);
+    }
+
+    void ControllerInput() {
+        std::lock_guard lock(mutex_);
+        keyboardMode_ = false;
+        Clear();
+    }
+    bool KeyboardMode() {
+        std::lock_guard lock(mutex_);
+        return keyboardMode_;
+    }
+    bool Available() {
+        std::lock_guard lock(mutex_);
+        return focused_ && keyboardMode_;
+    }
+
+    bool Process(int key, bool pressed, bool repeat, bool shift, bool otherModifier,
+        Time now = Clock::now()) {
+        std::lock_guard lock(mutex_);
+        Expire(now);
+        if (key < 0 || key >= static_cast<int>(keys_.size())) return false;
+        if (!pressed) {
+            bool consume = captured_[key];
+            down_[key] = captured_[key] = false;
+            return consume;
+        }
+        bool alreadyDown = down_[key];
+        down_[key] = true;
+        if (!alreadyDown && !repeat && !otherModifier
+            && (Repeatable(key) || key == 40 || key == 43 || key == 44 || key == 88))
+            keyboardMode_ = true;
+        if (alreadyDown || repeat) {
+            // Never capture a repeat of a key whose initial press went to BG3.
+            if (!captured_[key]) return false;
+            if (!context_.empty() && heldGeneration_[key] == generation_
+                && keys_[key] && !otherModifier && Repeatable(key))
+                Enqueue(key, shift);
+            return true;
+        }
+        if (!focused_ || context_.empty() || !keys_[key] || otherModifier) return false;
+        captured_[key] = true;
+        heldGeneration_[key] = generation_;
+        Enqueue(key, shift);
+        return true;
+    }
+
+    std::optional<Event> Poll(Time now = Clock::now()) {
+        std::lock_guard lock(mutex_);
+        Expire(now);
+        if (queue_.empty()) return {};
+        auto result = std::move(queue_.front());
+        queue_.pop_front();
+        return result;
+    }
+
+private:
+    static bool Repeatable(int key) { return key >= 79 && key <= 82; } // SDL arrows
+    void Enqueue(int key, bool shift) {
+        if (queue_.size() == Capacity) {
+            // Cancel the whole burst, including actions; never replay a partial
+            // navigation sequence followed by activation on the wrong control.
+            Clear();
+            return;
+        }
+        queue_.push_back({context_, key, shift});
+    }
+    void Clear() { ++generation_; context_.clear(); keys_.fill(false); queue_.clear(); }
+    void Expire(Time now) { if (!context_.empty() && now >= deadline_) Clear(); }
+    std::mutex mutex_;
+    std::string context_;
+    Keys keys_{}, down_{}, captured_{};
+    std::array<uint64_t, 512> heldGeneration_{};
+    uint64_t generation_{};
+    std::deque<Event> queue_;
+    Time deadline_{};
+    bool focused_{true};
+    bool keyboardMode_{true};
+};
+
+inline Input& GetInput() { static Input input; return input; }
+inline thread_local bool InClientUpdate = false;
+struct UpdateScope {
+    bool previous{InClientUpdate};
+    UpdateScope() { InClientUpdate = true; }
+    ~UpdateScope() { InClientUpdate = previous; }
+};
+
+}

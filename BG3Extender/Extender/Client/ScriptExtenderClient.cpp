@@ -1,6 +1,7 @@
 #include <stdafx.h>
 #include <Extender/Client/ScriptExtenderClient.h>
 #include <Extender/Client/Speech.h>
+#include <Extender/Client/GraphInput.h>
 #include <GameDefinitions/Stats/Cache.h>
 #include <Extender/ScriptExtender.h>
 #include <Extender/Version.h>
@@ -142,6 +143,7 @@ void CleanupSanityCheck()
 
 void ScriptExtender::OnGameStateChanged(GameState fromState, GameState toState)
 {
+    bg3se::graph::GetInput().Reset();
     if (toState == GameState::Exit) {
         bg3se::speech::Shutdown();
     } else if (toState == GameState::UnloadSession || toState == GameState::UnloadModule) {

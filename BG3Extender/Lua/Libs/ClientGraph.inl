@@ -1,0 +1,348 @@
+#include <Extender/Client/GraphInput.h>
+#include <NsGui/BaseButton.h>
+
+// Included after ClientUI/Module.inl: shares SE's Noesis reflection/cache and
+// value conversion without adding another engine type database.
+/// <lua_module>Graph</lua_module>
+BEGIN_NS(ecl::lua::graph)
+
+bool IsAvailable()
+{
+    auto const& s = GetStaticSymbols();
+    return s.Noesis__UIElement__Focus && s.Noesis__UIElement__RaiseEvent
+        && s.Noesis__FrameworkElement__BringIntoView && s.Noesis__MouseEventArgs__Ctor
+        && s.Noesis__ItemsControl__BringItemIntoView;
+}
+
+bool IsA(Noesis::BaseObject const* object, char const* name)
+{
+    for (auto type = object->GetClassType(); type; type = type->GetBase())
+        if (strcmp(type->GetName(), name) == 0) return true;
+    return false;
+}
+
+void RequireUpdate(lua_State* L)
+{
+    if (!bg3se::graph::InClientUpdate) {
+        luaL_error(L, "Ext.Graph UI access requires the client update callback");
+    }
+}
+
+void RequireUI(lua_State* L)
+{
+    RequireUpdate(L);
+    if (!GetStaticSymbols().Noesis__Reflection__Data || !GetStaticSymbols().Noesis__SymbolManager__Data)
+        luaL_error(L, "Noesis reflection mappings are unavailable");
+    Noesis::gStaticSymbols.Initialize();
+}
+
+Noesis::FrameworkElement* GetRoot(lua_State* L)
+{
+    RequireUpdate(L);
+    auto resources = GetStaticSymbols().ls__gGlobalResourceManager;
+    if (!resources || !*resources || !(*resources)->UI
+        || !GetStaticSymbols().Noesis__Reflection__Data || !GetStaticSymbols().Noesis__SymbolManager__Data)
+        return nullptr;
+    Noesis::gStaticSymbols.Initialize();
+    return (*resources)->UI->NoesisUIManager.MainCanvas;
+}
+
+void* FinalStorage(Noesis::StoredValue const* value)
+{
+    if (!value->flags.isInitialized) return nullptr;
+    if (!value->flags.isComplex) return value->value.simple;
+    auto complex = value->value.complex;
+    if (value->flags.isCoerced) return complex->coerced;
+    if (value->flags.isAnimated) return complex->animated;
+    return complex->base; // evaluated binding result, including expressions
+}
+
+UserReturn Read(lua_State* L, Noesis::BaseObject const* object, FixedString name)
+{
+    RequireUI(L);
+    auto const& cls = Noesis::gClassCache.GetClass(object->GetClassType());
+    auto prop = cls.Names.try_get(name);
+    bool found = prop && (prop->Property || prop->DepProperty);
+    lua::push(L, found);
+    if (!found) {
+        lua::push(L, nullptr);
+    } else if (prop->Property) {
+        Noesis::ObjectHelpers::GetProperty(L, object, prop->Property);
+    } else {
+        auto dependency = static_cast<Noesis::DependencyObject const*>(object);
+        auto stored = dependency->mValues.Find(prop->DepProperty);
+        if (stored == dependency->mValues.End() || !stored->value->flags.isInitialized) {
+            lua::push(L, nullptr);
+        } else {
+            auto symbol = prop->DepProperty->GetName();
+            Noesis::StoredValueHelpers::PushValue(L, prop->DepProperty->GetType(),
+                FinalStorage(stored->value), object->GetClassType(), &symbol);
+        }
+    }
+    return 2;
+}
+
+UserReturn Children(lua_State* L, Noesis::Visual const* object)
+{
+    RequireUI(L);
+    lua_newtable(L);
+    int index = 0;
+    auto append = [&](Noesis::Visual* child) {
+        if (child) {
+            lua::MakeObjectRef(L, child);
+            lua_rawseti(L, -2, ++index);
+        }
+    };
+    auto count = Noesis::VisualHelpers::GetVisualChildrenCount(L, object);
+    if (count > 16000) return luaL_error(L, "Graph visual child limit exceeded");
+    for (uint32_t i = 1; i <= count; ++i) append(Noesis::VisualHelpers::GetVisualChild(object, i));
+    if (Noesis::TypeHelpers::IsDescendantOf(object->GetClassType(), Noesis::gStaticSymbols.TypeClasses.FrameworkElement.Type)) {
+        auto framework = static_cast<Noesis::FrameworkElement const*>(object);
+        count = Noesis::FrameworkElementHelpers::GetLogicalChildrenCount(framework);
+        if (count > 16000) return luaL_error(L, "Graph logical child limit exceeded");
+        for (uint32_t i = 1; i <= count; ++i) {
+            auto child = Noesis::FrameworkElementHelpers::GetLogicalChild(framework, i);
+            if (child && Noesis::TypeHelpers::IsDescendantOf(child->GetClassType(), Noesis::gStaticSymbols.TypeClasses.Visual.Type))
+                append(static_cast<Noesis::Visual*>(child));
+        }
+    }
+    return 1;
+}
+
+struct ObjectValue {
+    Noesis::Type const* Type{};
+    void* Value{};
+};
+
+ObjectValue ReadObject(Noesis::BaseObject const* object, FixedString name)
+{
+    auto const& cls = Noesis::gClassCache.GetClass(object->GetClassType());
+    auto prop = cls.Names.try_get(name);
+    if (!prop) return {};
+    auto const& types = Noesis::gStaticSymbols.Types;
+    if (prop->Property) {
+        auto type = prop->Property->GetContentType();
+        auto kind = type->GetClassType();
+        if (kind == types.TypePtr.Type) {
+            auto value = static_cast<Noesis::Ptr<Noesis::BaseRefCounted> const*>(prop->Property->Get(object));
+            return {static_cast<Noesis::TypePtr const*>(type)->GetStaticContentType(), value->GetPtr()};
+        }
+        if (kind == types.TypePointer.Type) {
+            void* value{};
+            prop->Property->GetCopy(object, &value);
+            return {static_cast<Noesis::TypePointer const*>(type)->GetStaticContentType(), value};
+        }
+        if (type == types.ICommand.Type) {
+            return {type, *static_cast<void* const*>(prop->Property->Get(object))};
+        }
+        return {};
+    }
+    if (!prop->DepProperty) return {};
+    auto dependency = static_cast<Noesis::DependencyObject const*>(object);
+    auto stored = dependency->mValues.Find(prop->DepProperty);
+    return {prop->DepProperty->GetType(), stored == dependency->mValues.End()
+        ? nullptr : FinalStorage(stored->value)};
+}
+
+Noesis::ICommand const* Command(ObjectValue value)
+{
+    if (!value.Type || !value.Value) return nullptr;
+    if (value.Type == Noesis::gStaticSymbols.Types.ICommand.Type)
+        return static_cast<Noesis::ICommand const*>(value.Value);
+    if (Noesis::TypeHelpers::IsDescendantOf(value.Type, Noesis::gStaticSymbols.TypeClasses.BaseObject.Type)) {
+        auto object = static_cast<Noesis::BaseObject const*>(value.Value);
+        if (Noesis::TypeHelpers::IsDescendantOf(object->GetClassType(), Noesis::gStaticSymbols.TypeClasses.BaseCommand.Type))
+            return static_cast<Noesis::BaseCommand const*>(object);
+    }
+    return nullptr;
+}
+
+// Access the inherited virtual through its member pointer. No synthetic object,
+// absolute vtable index or statically bound BaseButton call is involved.
+// SDK slot 0x478 was checked against LSButton::OnClick in both game binaries.
+struct ButtonAccess : Noesis::BaseButton {
+    static void Click(Noesis::BaseButton* control) { (control->*&ButtonAccess::OnClick)(); }
+};
+
+bool Enabled(lua_State* L, Noesis::FrameworkElement* control)
+{
+    Read(L, control, FixedString("IsEnabled"));
+    bool enabled = !lua_isboolean(L, -1) || lua_toboolean(L, -1);
+    lua_pop(L, 2);
+    return enabled;
+}
+
+bool Activate(lua_State* L, Noesis::FrameworkElement* control)
+{
+    RequireUI(L);
+    auto reject = [&](char const* reason) {
+        ERR("[graph] Activate rejected: type=%s reason=%s", control->GetClassType()->GetName(), reason);
+        return false;
+    };
+    if (!IsAvailable()) return reject("native UI mappings unavailable");
+    if (!control->mView) return reject("control detached from view");
+    // Noesis::BaseButton is registered as ButtonBase in BG3's reflection table.
+    // The C++ spelling does not occur in the live class hierarchy.
+    if (!IsA(control, "ButtonBase")) return reject("control is not a ButtonBase");
+    if (!Enabled(L, control)) return reject("control disabled");
+    Noesis::Ptr<Noesis::FrameworkElement> keepControl(control);
+    // Includes virtual toggle behavior, Click triggers, the real boxed command
+    // parameter, command availability and Larian's SoundID/OverwriteClickSound.
+    ButtonAccess::Click(static_cast<Noesis::BaseButton*>(control));
+    return true;
+}
+
+bool SetControlValue(lua_State* L, Noesis::DependencyObject* control, FixedString name, lua::AnyRef value)
+{
+    RequireUI(L);
+    Noesis::Ptr<Noesis::DependencyObject> keepControl(control);
+    auto const& cls = Noesis::gClassCache.GetClass(control->GetClassType());
+    auto prop = cls.Names.try_get(name);
+    if (!prop || !prop->DepProperty || prop->DepProperty->IsReadOnly()) return false;
+    auto converted = Noesis::StoredValueHelpers::GetValue(L, prop->DepProperty->GetType(), value);
+    if (!converted) return false;
+    auto data = converted->IsIntegral ? &converted->Value : converted->Value;
+    // The current-value path retains bindings and runs Noesis property-change
+    // handlers, including the game's slider/combo SelectionChanged actions.
+    prop->DepProperty->GetValueManager()->SetValue(control, prop->DepProperty,
+        data, 0, nullptr, nullptr, Noesis::Value::Destination_CurrentValue);
+    return true;
+}
+
+bool ScrollItemIntoView(lua_State* L, Noesis::FrameworkElement* list, Noesis::BaseComponent* item)
+{
+    RequireUI(L);
+    if (!IsAvailable() || !list->mView || !IsA(list, "ListBox")) return false;
+    Noesis::Ptr<Noesis::FrameworkElement> keepList(list);
+    Noesis::Ptr<Noesis::BaseComponent> keepItem(item);
+    // Same routine called by ListBox::ScrollIntoView: find the item in the
+    // collection and let the virtualizing panel generate/scroll its container.
+    using Bring = void(Noesis::FrameworkElement*, Noesis::BaseComponent*);
+    reinterpret_cast<Bring*>(GetStaticSymbols().Noesis__ItemsControl__BringItemIntoView)(list, item);
+    return true; // Lua resolves the generated controls again, possibly next tick.
+}
+
+bool SetSelected(Noesis::FrameworkElement* control)
+{
+    auto const& cls = Noesis::gClassCache.GetClass(control->GetClassType());
+    auto prop = cls.Names.try_get(FixedString("IsSelected"));
+    if (!prop || !prop->DepProperty || prop->DepProperty->IsReadOnly()) return false;
+    bool selected = true;
+    prop->DepProperty->GetValueManager()->SetValue(control, prop->DepProperty,
+        &selected, 0, nullptr, nullptr, Noesis::Value::Destination_CurrentValue);
+    return true;
+}
+
+void Hover(Noesis::FrameworkElement* control, char const* eventName)
+{
+    if (!control || !control->mView) return;
+    auto const& cls = Noesis::gClassCache.GetClass(control->GetClassType());
+    auto prop = cls.Names.try_get(FixedString(eventName));
+    if (!prop || !prop->Event) return;
+    using Construct = Noesis::MouseEventArgs*(Noesis::MouseEventArgs*, Noesis::BaseComponent*, Noesis::RoutedEvent const*);
+    using Raise = void(Noesis::UIElement*, Noesis::RoutedEventArgs const&);
+    // The game constructs the real event, including current pointer/button state.
+    // MouseEventArgs has no destructor work and its verified ABI occupies 0x38 bytes.
+    static_assert(sizeof(Noesis::MouseEventArgs) == 0x38);
+    static_assert(std::is_trivially_destructible_v<Noesis::MouseEventArgs>);
+    alignas(Noesis::MouseEventArgs) uint8_t storage[sizeof(Noesis::MouseEventArgs)]{};
+    auto const& s = GetStaticSymbols();
+    auto args = reinterpret_cast<Construct*>(s.Noesis__MouseEventArgs__Ctor)(
+        reinterpret_cast<Noesis::MouseEventArgs*>(storage), control, prop->Event);
+    reinterpret_cast<Raise*>(s.Noesis__UIElement__RaiseEvent)(control, *args);
+}
+
+bool FocusControl(lua_State* L, Noesis::FrameworkElement* control,
+    std::optional<Noesis::FrameworkElement*> container,
+    std::optional<Noesis::FrameworkElement*> hover,
+    std::optional<Noesis::FrameworkElement*> previousHover)
+{
+    RequireUI(L);
+    if (!IsAvailable() || !control->mView) return false;
+    Noesis::Ptr<Noesis::FrameworkElement> keepControl(control);
+    Noesis::Ptr<Noesis::FrameworkElement> keepContainer(container.value_or(nullptr));
+    Noesis::Ptr<Noesis::FrameworkElement> keepHover(hover.value_or(control));
+    Noesis::Ptr<Noesis::FrameworkElement> keepPrevious(previousHover.value_or(nullptr));
+    auto const& s = GetStaticSymbols();
+    using Bring = void(Noesis::FrameworkElement*);
+    using Focus = bool(Noesis::UIElement*, bool);
+    // Header items change tabs when selected; only settings row containers are
+    // supplied here. Resolve all objects again in Lua before each navigation.
+    if (keepContainer && IsA(keepContainer.GetPtr(), "ListBoxItem") && Enabled(L, keepContainer.GetPtr()))
+        SetSelected(keepContainer.GetPtr());
+    if (!control->mView) return false; // selection can rebuild the screen
+    auto target = keepContainer ? keepContainer.GetPtr() : control;
+    reinterpret_cast<Bring*>(s.Noesis__FrameworkElement__BringIntoView)(target);
+    if (!control->mView) return false;
+    bool focused = reinterpret_cast<Focus*>(s.Noesis__UIElement__Focus)(control, false);
+    if (!focused && keepContainer && keepContainer->mView)
+        focused = reinterpret_cast<Focus*>(s.Noesis__UIElement__Focus)(keepContainer.GetPtr(), false);
+    if (keepPrevious && keepPrevious.GetPtr() != keepHover.GetPtr()) Hover(keepPrevious.GetPtr(), "MouseLeave");
+    if (keepHover && Enabled(L, keepHover.GetPtr())) Hover(keepHover.GetPtr(), "MouseEnter");
+    return focused;
+}
+
+bool SelectTab(lua_State* L, Noesis::BaseComponent* owner, Noesis::FrameworkElement* item, STDString event)
+{
+    RequireUI(L);
+    if (!item->mView || !Enabled(L, item)) return false;
+    Noesis::Ptr<Noesis::BaseComponent> keepOwner(owner);
+    Noesis::Ptr<Noesis::FrameworkElement> keepItem(item);
+    Noesis::Ptr<Noesis::ICommand const> command(Command(ReadObject(owner, FixedString("CustomEvent"))));
+    auto parameter = Noesis::Boxing::Box(event.c_str());
+    if (!command || !command->CanExecute(parameter.GetPtr())) return false;
+    // In BG3's controller XAML SelectionChanged does NOT open a tab. The
+    // Prev/Next Click trigger selects an item, then invokes CustomEvent once.
+    if (!SetSelected(item)) return false;
+    command->Execute(parameter.GetPtr());
+    return true;
+}
+
+bool SetInputContext(lua_State* L, STDString context, Array<SDLScanCode> keys)
+{
+    RequireUpdate(L);
+    bg3se::graph::Input::Keys mask{};
+    for (auto key : keys) {
+        auto index = static_cast<unsigned>(key);
+        if (index < mask.size()) mask[index] = true;
+    }
+    return bg3se::graph::GetInput().Publish(std::string(context.c_str()), mask);
+}
+
+void ResetInput() { bg3se::graph::GetInput().Reset(); }
+bool IsKeyboardMode() { return bg3se::graph::GetInput().KeyboardMode(); }
+bool CanOwnInput() { return bg3se::graph::GetInput().Available(); }
+
+UserReturn PollInput(lua_State* L)
+{
+    RequireUpdate(L);
+    auto event = bg3se::graph::GetInput().Poll();
+    if (!event) { lua::push(L, nullptr); return 1; }
+    lua::push(L, STDString(event->Context.c_str()));
+    lua::push(L, static_cast<SDLScanCode>(event->Key));
+    lua::push(L, event->Shift);
+    return 3;
+}
+
+void RegisterGraphLib()
+{
+    DECLARE_MODULE(Graph, Client)
+    BEGIN_MODULE()
+    MODULE_FUNCTION(GetRoot)
+    MODULE_FUNCTION(Read)
+    MODULE_FUNCTION(Children)
+    MODULE_FUNCTION(Activate)
+    MODULE_FUNCTION(SetControlValue)
+    MODULE_FUNCTION(ScrollItemIntoView)
+    MODULE_FUNCTION(FocusControl)
+    MODULE_FUNCTION(SelectTab)
+    MODULE_FUNCTION(IsAvailable)
+    MODULE_FUNCTION(SetInputContext)
+    MODULE_FUNCTION(ResetInput)
+    MODULE_FUNCTION(IsKeyboardMode)
+    MODULE_FUNCTION(CanOwnInput)
+    MODULE_FUNCTION(PollInput)
+    END_MODULE()
+}
+
+END_NS()

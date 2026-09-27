@@ -222,6 +222,11 @@ namespace bg3se
         SYM_OFF(Noesis__Visual__PointFromScreen);
         SYM_OFF(Noesis__Visual__PointToScreen);
         SYM_OFF(Noesis__VisualTreeHelper__HitTest);
+        SYM_OFF(Noesis__UIElement__Focus);
+        SYM_OFF(Noesis__UIElement__RaiseEvent);
+        SYM_OFF(Noesis__FrameworkElement__BringIntoView);
+        SYM_OFF(Noesis__ItemsControl__BringItemIntoView);
+        SYM_OFF(Noesis__MouseEventArgs__Ctor);
 
         SYM_OFF(ui__DataContextProvider__ExecuteCommandQueues);
 

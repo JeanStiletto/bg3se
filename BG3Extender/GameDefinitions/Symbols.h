@@ -147,6 +147,11 @@ struct StaticSymbols : Noncopyable<StaticSymbols>
     void* Noesis__Visual__PointFromScreen{ nullptr };
     void* Noesis__Visual__PointToScreen{ nullptr };
     void* Noesis__VisualTreeHelper__HitTest{ nullptr };
+    void* Noesis__UIElement__Focus{ nullptr };
+    void* Noesis__UIElement__RaiseEvent{ nullptr };
+    void* Noesis__FrameworkElement__BringIntoView{ nullptr };
+    void* Noesis__ItemsControl__BringItemIntoView{ nullptr };
+    void* Noesis__MouseEventArgs__Ctor{ nullptr };
 
     void* ui__DataContextProvider__ExecuteCommandQueues{ nullptr };
 

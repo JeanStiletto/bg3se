@@ -32,6 +32,7 @@
 #include <Lua/Libs/ClientSpeech.inl>
 #include <Lua/Libs/ClientUI/Module.inl>
 #include <Lua/Libs/ClientGraph.inl>
+#include <Lua/Libs/ClientNavigation.inl>
 #include <Lua/Libs/ClientIMGUI.inl>
 
 BEGIN_NS(ecl::lua)
@@ -46,6 +47,7 @@ void RegisterClientLibraries()
     speech::RegisterSpeechLib();
     ui::RegisterUILib();
     graph::RegisterGraphLib();
+    navigation::RegisterNavigationLib();
     imgui::RegisterIMGUILib();
 }
 

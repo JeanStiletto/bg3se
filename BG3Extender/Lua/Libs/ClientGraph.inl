@@ -1,4 +1,5 @@
 #include <Extender/Client/GraphInput.h>
+#include <Extender/Client/GraphValue.h>
 #include <NsGui/BaseButton.h>
 
 // Included after ClientUI/Module.inl: shares SE's Noesis reflection/cache and
@@ -74,6 +75,14 @@ UserReturn Read(lua_State* L, Noesis::BaseObject const* object, FixedString name
         if (stored == dependency->mValues.End() || !stored->value->flags.isInitialized) {
             lua::push(L, nullptr);
         } else {
+            if (name == FixedString("IsChecked") && IsA(object, "ToggleButton")) {
+                // The game stores ToggleButton.IsChecked as Nullable<bool>.
+                // Generic SE conversion does not support this dependency type.
+                auto value = bg3se::graph::ReadNullableBoolean(FinalStorage(stored->value));
+                if (value.has_value()) lua::push(L, *value);
+                else lua::push(L, nullptr);
+                return 2;
+            }
             auto symbol = prop->DepProperty->GetName();
             Noesis::StoredValueHelpers::PushValue(L, prop->DepProperty->GetType(),
                 FinalStorage(stored->value), object->GetClassType(), &symbol);
@@ -209,6 +218,44 @@ bool SetControlValue(lua_State* L, Noesis::DependencyObject* control, FixedStrin
     return true;
 }
 
+// Some authored controls are Grids with interaction triggers, not ButtonBase.
+// Keep this separate from Activate: the caller must opt into routed mouse input.
+bool ClickControl(lua_State* L, Noesis::FrameworkElement* control)
+{
+    RequireUI(L);
+    if (!IsAvailable() || !control->mView || !Enabled(L, control)) return false;
+    if (IsA(control, "ButtonBase")) return false; // buttons use their virtual OnClick
+    auto const& cls = Noesis::gClassCache.GetClass(control->GetClassType());
+    auto down = cls.Names.try_get(FixedString("MouseLeftButtonDown"));
+    auto up = cls.Names.try_get(FixedString("MouseLeftButtonUp"));
+    if (!down || !down->Event || !up || !up->Event) return false;
+    auto downEvent = down->Event;
+    auto upEvent = up->Event;
+    Noesis::Ptr<Noesis::FrameworkElement> keepControl(control);
+    using Construct = Noesis::MouseEventArgs*(Noesis::MouseEventArgs*, Noesis::BaseComponent*, Noesis::RoutedEvent const*);
+    using Raise = void(Noesis::UIElement*, Noesis::RoutedEventArgs const&);
+    static_assert(!std::is_polymorphic_v<Noesis::MouseButtonEventArgs>);
+    static_assert(std::is_trivially_destructible_v<Noesis::MouseButtonEventArgs>);
+    auto const& s = GetStaticSymbols();
+    auto dispatch = [&](Noesis::RoutedEvent const* event, Noesis::MouseButtonState state) {
+        alignas(Noesis::MouseButtonEventArgs) uint8_t storage[sizeof(Noesis::MouseButtonEventArgs)]{};
+        auto args = reinterpret_cast<Noesis::MouseButtonEventArgs*>(storage);
+        // Equivalent to the SDK's inline MouseButtonEventArgs constructor:
+        // game MouseEventArgs constructor followed by the three derived fields.
+        reinterpret_cast<Construct*>(s.Noesis__MouseEventArgs__Ctor)(args, control, event);
+        args->changedButton = Noesis::MouseButton_Left;
+        args->buttonState = state;
+        args->clickCount = 1;
+        args->leftButton = state;
+        reinterpret_cast<Raise*>(s.Noesis__UIElement__RaiseEvent)(control, *args);
+    };
+    dispatch(downEvent, Noesis::MouseButtonState_Pressed);
+    // A down handler can close or disable its own UI.
+    if (!control->mView || !Enabled(L, control)) return false;
+    dispatch(upEvent, Noesis::MouseButtonState_Released);
+    return true;
+}
+
 bool ScrollItemIntoView(lua_State* L, Noesis::FrameworkElement* list, Noesis::BaseComponent* item)
 {
     RequireUI(L);
@@ -332,6 +379,7 @@ void RegisterGraphLib()
     MODULE_FUNCTION(Read)
     MODULE_FUNCTION(Children)
     MODULE_FUNCTION(Activate)
+    MODULE_FUNCTION(ClickControl)
     MODULE_FUNCTION(SetControlValue)
     MODULE_FUNCTION(ScrollItemIntoView)
     MODULE_FUNCTION(FocusControl)

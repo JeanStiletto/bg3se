@@ -2,6 +2,8 @@
 #include <Extender/Client/ScriptExtenderClient.h>
 #include <Extender/Client/Speech.h>
 #include <Extender/Client/GraphInput.h>
+#include <Extender/Client/NavigationInput.h>
+#include <Extender/Client/NavigationAudio.h>
 #include <GameDefinitions/Stats/Cache.h>
 #include <Extender/ScriptExtender.h>
 #include <Extender/Version.h>
@@ -144,8 +146,11 @@ void CleanupSanityCheck()
 void ScriptExtender::OnGameStateChanged(GameState fromState, GameState toState)
 {
     bg3se::graph::GetInput().Reset();
+    bg3se::navigation::GetInput().Reset();
+    bg3se::navigation::audio::Stop();
     if (toState == GameState::Exit) {
         bg3se::speech::Shutdown();
+        bg3se::navigation::audio::Shutdown();
     } else if (toState == GameState::UnloadSession || toState == GameState::UnloadModule) {
         bg3se::speech::Stop();
     }

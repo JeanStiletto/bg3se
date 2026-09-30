@@ -2,6 +2,8 @@
 #include <Extender/ScriptExtender.h>
 #include <Extender/Client/SDLManager.h>
 #include <Extender/Client/GraphInput.h>
+#include <Extender/Client/NavigationInput.h>
+#include <Extender/Client/NavigationAudio.h>
 #include <CoreLib/Wrappers.h>
 #include <imgui.h>
 #include <backends/imgui_impl_sdl2.h>
@@ -112,12 +114,18 @@ int SDLManager::SDLPollEventInternal(SDL_Event* event, int result)
         || (event->type == SDL_CONTROLLERAXISMOTION
             && (event->caxis.value > 16000 || event->caxis.value < -16000))) {
         graph::GetInput().ControllerInput();
+        navigation::GetInput().ControllerInput();
+        navigation::audio::Renew(false);
     }
     if (event->type == SDL_WINDOWEVENT) {
-        if (event->window.event == SDL_WINDOWEVENT_FOCUS_LOST)
+        if (event->window.event == SDL_WINDOWEVENT_FOCUS_LOST) {
             graph::GetInput().WindowFocus(false);
-        else if (event->window.event == SDL_WINDOWEVENT_FOCUS_GAINED)
+            navigation::GetInput().WindowFocus(false);
+            navigation::audio::Renew(false);
+        } else if (event->window.event == SDL_WINDOWEVENT_FOCUS_GAINED) {
             graph::GetInput().WindowFocus(true);
+            navigation::GetInput().WindowFocus(true);
+        }
     }
     gExtender->OnSDLEvent(event);
 
@@ -139,14 +147,31 @@ int SDLManager::SDLPollEventInternal(SDL_Event* event, int result)
         }
     }
 
-    if (result == 0) graph::GetInput().Reset(); // SE console/ImGui owns input
+    if (result == 0) {
+        graph::GetInput().Reset(); // SE console/ImGui owns input
+        navigation::GetInput().Reset();
+        navigation::audio::Renew(false);
+    }
     if (event->type == SDL_KEYDOWN || event->type == SDL_KEYUP) {
         auto modifiers = event->key.keysym.mod;
-        if (graph::GetInput().Process(event->key.keysym.scancode,
+        bool graphOwned = graph::GetInput().Process(event->key.keysym.scancode,
             event->type == SDL_KEYDOWN, event->key.repeat != 0,
             (modifiers & KMOD_SHIFT) != 0,
-            (modifiers & (KMOD_CTRL | KMOD_ALT | KMOD_GUI | KMOD_MODE)) != 0)) {
+            (modifiers & (KMOD_CTRL | KMOD_ALT | KMOD_GUI | KMOD_MODE)) != 0);
+        if (graphOwned) {
+            // Observe the edge even when a UI graph owns it: a held menu key
+            // must never become a fresh world command after the menu closes.
+            navigation::GetInput().Reset();
+            navigation::GetInput().Process(event->key.keysym.scancode,
+                event->type == SDL_KEYDOWN,event->key.repeat != 0,8);
+            navigation::audio::Stop();
             result = 0;
+        } else {
+            int chordModifiers = ((modifiers & KMOD_SHIFT) ? 1 : 0)
+                | ((modifiers & KMOD_CTRL) ? 2 : 0) | ((modifiers & KMOD_ALT) ? 4 : 0);
+            if (modifiers & (KMOD_GUI | KMOD_MODE)) chordModifiers = 8;
+            if (navigation::GetInput().Process(event->key.keysym.scancode,
+                event->type == SDL_KEYDOWN, event->key.repeat != 0, chordModifiers)) result = 0;
         }
     }
 

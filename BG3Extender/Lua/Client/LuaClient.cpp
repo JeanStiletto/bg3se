@@ -11,6 +11,8 @@
 #include <SDL_events.h>
 #include <Extender/Client/Speech.h>
 #include <Extender/Client/GraphInput.h>
+#include <Extender/Client/NavigationInput.h>
+#include <Extender/Client/NavigationAudio.h>
 
 #include <Lua/Client/ClientEntityReplicationEvents.inl>
 
@@ -65,6 +67,8 @@ ClientState::ClientState(ExtensionState& state, uint32_t generationId)
 ClientState::~ClientState()
 {
     bg3se::graph::GetInput().Reset();
+    bg3se::navigation::GetInput().Reset();
+    bg3se::navigation::audio::Stop();
     auto & sym = GetStaticSymbols();
 
     ecl::lua::ui::ReleasePropertyChangeHandlers(L);
@@ -85,6 +89,8 @@ ClientState::~ClientState()
 void ClientState::Initialize()
 {
     bg3se::graph::GetInput().Reset();
+    bg3se::navigation::GetInput().Reset();
+    bg3se::navigation::audio::Stop();
     bg3se::speech::Stop();
     State::Initialize();
 

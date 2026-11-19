@@ -71,7 +71,7 @@ Array<SurfaceTemplate*> GetSurfaceTemplates(lua_State* L) {
 // Enter/Update on the selected task. No OS pointer, synthetic click or placement.
 std::tuple<bool,STDString> ActAt(lua_State* L,EntityHandle actor,glm::vec3 point,std::optional<EntityHandle> target,bool moveOnly,std::optional<bool> examine) {
     graph::RequireUpdate(L);
-    auto helpers=State::FromLua(L)->GetEntitySystemHelpers();
+    auto helpers=&State::FromLua(L)->GetEntitySystemHelpers();
     auto character=helpers->GetComponent<ecl::Character>(actor);
     auto refused=[](char const* reason)->std::tuple<bool,STDString> {
         WARN("[world-action] rejected: %s",reason); return {false,STDString(reason)};
@@ -86,7 +86,7 @@ std::tuple<bool,STDString> ActAt(lua_State* L,EntityHandle actor,glm::vec3 point
     if(moveOnly && controller->PreviewTask && controller->PreviewTask->TaskType==CharacterTaskType::Spell) return refused("spell preview owns movement");
     if(examine.value_or(false)) return refused("examination action unavailable");
     auto manager=input::GetInputManager(); // ClientInput library's input manager
-    auto picking=ui::GetPickingHelper(1);
+    auto picking=ui::GetPickingHelper(L,1);
     if(!manager) return refused("no input manager");
     if(!picking) return refused("no picking helper for player 1");
     if(!picking->Activated) return refused("picking helper inactive");

@@ -5,6 +5,17 @@ struct lua_State;
 union SDL_Event;
 struct SDL_Window;
 
+struct ID3D11SamplerState;
+struct ID3D11ShaderResourceView;
+struct ID3D11UnorderedAccessView;
+struct ID3D11Resource;
+struct ID3D11Buffer;
+struct ID3D11VertexShader;
+struct ID3D11PixelShader;
+struct ID3D11ComputeShader;
+struct ID3D11DeviceContext;
+struct ID3DUserDefinedAnnotation;
+
 namespace Json
 {
     class Value;
@@ -21,9 +32,6 @@ namespace Noesis
 }
 
 BEGIN_SE()
-
-struct ID3D11ShaderResourceView;
-struct ID3D11Resource;
 
 struct LegacyPropertyMapBase;
 
@@ -81,6 +89,8 @@ struct BoundComponent;
 struct UuidComponent;
 struct UuidToHandleMappingComponent;
 
+struct Lighting;
+
 union TextureDescriptor;
 struct MeshBinding;
 struct Scene;
@@ -105,7 +115,15 @@ struct App;
 
 class SDLManager;
 
+class APIHelpers;
+
 class ExtensionStateBase;
+enum class ExtensionStateContext;
+
+namespace rf
+{
+    struct Texture;
+}
 
 namespace resource
 {
@@ -119,6 +137,7 @@ namespace resource
     struct EffectResource;
     struct TextureResource;
     struct VisualResource;
+    struct Atmosphere;
 }
 
 namespace net
@@ -134,6 +153,12 @@ namespace net
     struct Client;
     struct GameClient;
     struct GameServer;
+
+    // Symbols from .proto
+    class MessageWrapper;
+    class MsgUserVars;
+    class MsgC2SExtenderHello;
+    class UserVar;
 }
 
 namespace ecs
@@ -214,6 +239,7 @@ namespace esv
     namespace lua
     {
         class OsirisCallbackManager;
+        struct OsirisNameCache;
     }
 }
 
@@ -246,6 +272,8 @@ namespace lua
 {
     struct LifetimeHandle;
     class Ref;
+    struct AnyRef;
+    struct FunctionRef;
     class EntityHelper;
     class GenericPropertyMap;
     class CachedUserVariableManager;
@@ -254,18 +282,35 @@ namespace lua
     class EntityComponentEventHooks;
     class State;
 
+    class CppPropertyMapManager;
     struct CppObjectMetadata;
     struct CppObjectOpaque;
     struct CppValueOpaque;
 
     template <class T>
     class LuaDelegate;
+
+    namespace dbg
+    {
+        class DebugMessageHandler;
+        class Debugger;
+
+        enum class ResultCode;
+        enum DbgContext : int;
+        enum DbgContinue_Action : int;
+        enum BkBreakpointTriggered_Reason : int;
+        class DebuggerToBackend;
+        class BackendToDebugger;
+        class BkEvaluateResponse;
+        class BkGetVariablesResponse;
+    }
 }
 
 namespace aspk
 {
     struct Input;
     struct Component;
+    struct EffectTimeline;
 }
 
 namespace gn
@@ -289,6 +334,8 @@ namespace phx
 namespace ui
 {
     struct GameUI;
+    struct DataContextProvider;
+    struct DeferredPredicatesManager;
 }
 
 namespace extui
@@ -301,6 +348,14 @@ namespace extui
 namespace osidbg
 {
     class Debugger;
+    class DebugMessageHandler;
+    class DebuggerToBackend;
+    class BackendToDebugger;
 }
+
+template<class, class> class ProtobufSocketInterface;
+
+using OsirisDebugInterface = ProtobufSocketInterface<osidbg::DebuggerToBackend, osidbg::BackendToDebugger>;
+using LuaDebugInterface = ProtobufSocketInterface<lua::dbg::DebuggerToBackend, lua::dbg::BackendToDebugger>;
 
 END_SE()

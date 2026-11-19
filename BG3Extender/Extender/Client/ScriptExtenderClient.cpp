@@ -1,11 +1,14 @@
 #include <stdafx.h>
+#include <Extender/Client/ExtensionStateClient.h>
 #include <Extender/Client/ScriptExtenderClient.h>
 #include <Extender/Client/Speech.h>
 #include <Extender/Client/GraphInput.h>
 #include <Extender/Client/NavigationInput.h>
 #include <Extender/Client/NavigationAudio.h>
+#include <Lua/Debugger/LuaDebugger.h>
 #include <GameDefinitions/Stats/Cache.h>
 #include <Extender/ScriptExtender.h>
+#include <Extender/Shared/ExtensionState.h>
 #include <Extender/Version.h>
 #include <shlwapi.h>
 
@@ -68,6 +71,9 @@ ScriptExtender::ScriptExtender(ExtenderConfig& config)
 {
 }
 
+ScriptExtender::~ScriptExtender()
+{}
+
 void ScriptExtender::Initialize()
 {
     // Wrap state change functions even if extension startup failed, otherwise
@@ -90,6 +96,7 @@ void ScriptExtender::Initialize()
 
     gameStateWorkerStart_.SetWrapper(&ScriptExtender::GameStateWorkerWrapper, this);
     gameStateMachineUpdate_.SetPrePostHook(&ScriptExtender::OnPreUpdate, &ScriptExtender::OnUpdate, this);
+    gExtender->GetEngineHooks().ui__deferred__PredicatesManager__UpdateFromUI.SetPreHook(&ScriptExtender::OnUiPredicatesManagerUpdate, this);
 
     sdl_.EnableHooks();
 }
@@ -154,7 +161,7 @@ void ScriptExtender::OnGameStateChanged(GameState fromState, GameState toState)
     } else if (toState == GameState::UnloadSession || toState == GameState::UnloadModule) {
         bg3se::speech::Stop();
     }
-    if (gExtender->GetConfig().SendCrashReports) {
+    if (config_.SendCrashReports) {
         // We need to initialize the crash reporter after the game engine has started,
         // otherwise the game will overwrite the top level exception filter
         InitCrashReporting();
@@ -176,7 +183,7 @@ void ScriptExtender::OnGameStateChanged(GameState fromState, GameState toState)
 
     if ((toState == GameState::InitMenu || toState == GameState::StartLoading)
         && !gExtender->GetLibraryManager().CriticalInitializationFailed()
-        && gExtender->GetConfig().InsanityCheck) {
+        && config_.InsanityCheck) {
         CleanupSanityCheck();
     }
 
@@ -245,7 +252,7 @@ void ScriptExtender::OnGameStateChanged(GameState fromState, GameState toState)
             gExtender->GetLibraryManager().ShowStartupError(STDString(*error), false, false);
         } else {
             #if defined(SE_IS_DEVELOPER_BUILD) && defined(NDEBUG)
-            if (!gExtender->GetConfig().DeveloperMode) {
+            if (!config_.DeveloperMode) {
                 gExtender->GetLibraryManager().ShowStartupError("This is an experimental version of the Script Extender meant for development use; things may frequently break here. It is recommended to switch back to the Release version unless you know what you are doing!", false, false);
             }
             #endif
@@ -283,10 +290,11 @@ void ScriptExtender::OnGameStateChanged(GameState fromState, GameState toState)
     }
 
     if (extensionState_) {
-        LuaClientPin lua(*extensionState_);
-        if (lua) {
-            lua->OnGameStateChanged(fromState, toState);
-        }
+        ecl::lua::GameStateChangedEventParams params{
+            .FromState = fromState,
+            .ToState = toState
+        };
+        extensionState_->ThrowEvent<ClientGameStateChangedEvent>(params);
     }
 }
 
@@ -372,6 +380,22 @@ void ScriptExtender::ShowVersionNumber()
         auto expandedVersion = STDString(*versionText) +
             "\r\nScript Extender v" + STDString(std::to_string(CurrentVersion)) + " loaded, built on " + BuildDate + ".";
         GetStaticSymbols().GetTranslatedStringRepository()->UpdateTranslatedString(rsh, expandedVersion);
+    }
+}
+
+void ScriptExtender::OnUiPredicatesManagerUpdate(ui::DeferredPredicatesManager*)
+{
+    // Non-threadsafe peek to check if we need to acquire the Lua state lock.
+    // (we need to wait for the main thread to finish processing Lua code if we do)
+    if (extensionState_ 
+        && extensionState_->GetClientLua()
+        && extensionState_->GetClientLua()->GetDeferredUIEvents().HasAnyNoesisThreadCallbacks()) {
+
+        ContextGuardAnyThread _(ContextType::Client);
+        ecl::LuaClientPin lua(*extensionState_);
+        if (lua) {
+            lua->GetDeferredUIEvents().PostUpdateNoesis();
+        }
     }
 }
 

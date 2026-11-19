@@ -1,5 +1,7 @@
 #include <GameDefinitions/Stats/Stats.h>
 #include <GameDefinitions/Stats/Cache.h>
+#include <Lua/LuaHelpers.h>
+#include <Lua/LuaSerializers.h>
 
 BEGIN_NS(stats)
 
@@ -95,7 +97,7 @@ void Object::TryPushValue(lua_State* L, StatModifierCache const& attribute) cons
     {
         auto functors = GetFunctors(attribute);
         if (functors) {
-            push(L, **functors, lua::GetCurrentLifetime());
+            push(L, **functors, GetCurrentLifetime(L));
         } else {
             push(L, nullptr);
         }

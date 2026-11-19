@@ -1,7 +1,7 @@
 #pragma once
 
 #include <NsGui/UIElement.h>
-#include <Lua/Shared/LuaReference.h>
+#include <Lua/LuaHelpers.h>
 
 BEGIN_NS(ecl::lua)
 
@@ -11,7 +11,7 @@ using namespace bg3se::lua;
 class UIEventHooks
 {
 public:
-    using SubscriptionIndex = uint32_t;
+    using SubscriptionIndex = uint64_t;
 
     UIEventHooks(ClientState& state);
     ~UIEventHooks();
@@ -52,20 +52,29 @@ public:
 
     void PostUpdate();
 
-    void OnCommand(lua::PersistentRegistryEntry const& handler, Noesis::BaseCommand* command, Noesis::BaseComponent* parameter);
-    void OnPropertyChanged(lua::PersistentRegistryEntry const& handler, Noesis::BaseComponent* object, Noesis::Symbol property);
+    void OnCommand(lua::RegistryEntry const& handler, Noesis::BaseCommand* command, Noesis::BaseComponent* parameter);
+    void OnPropertyChanged(lua::RegistryEntry const& handler, Noesis::BaseComponent* object, Noesis::Symbol property);
+
+    void PostUpdateNoesis();
+    bool HasAnyNoesisThreadCallbacks() const;
+    void DeferNoesisThreadCallback(lua::RegistryEntry&& handler);
+
+    inline bool IsDispatchingOnRenderThread() const
+    {
+        return dispatchingOnRenderThread_;
+    }
 
 private:
     struct DeferredCommand
     {
-        lua::PersistentRegistryEntry Handler;
+        lua::RegistryEntry Handler;
         Ptr<Noesis::BaseCommand> Command;
         Ptr<Noesis::BaseComponent> Parameter;
     };
     
     struct DeferredPropertyChange
     {
-        lua::PersistentRegistryEntry Handler;
+        lua::RegistryEntry Handler;
         Ptr<Noesis::BaseComponent> Object;
         Noesis::Symbol Property;
     };
@@ -73,6 +82,8 @@ private:
     ClientState& state_;
     Array<DeferredCommand> commands_;
     Array<DeferredPropertyChange> propertyChanges_;
+    Array<lua::RegistryEntry> noesisThreadCallbacks_;
+    bool dispatchingOnRenderThread_{ false };
 };
 
 END_SE()

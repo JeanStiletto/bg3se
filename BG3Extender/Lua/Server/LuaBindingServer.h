@@ -13,6 +13,7 @@ BEGIN_NS(lua)
 
 void RegisterLibraries();
 void InitObjectProxyPropertyMaps();
+void InitEventRegistry();
 void RegisterSharedMetatables(lua_State* L);
 
 END_NS()
@@ -27,17 +28,16 @@ BEGIN_NS(esv::lua)
 
 using namespace ::bg3se::lua;
 
-LifetimeHandle GetServerLifetime();
-LifetimePool& GetServerLifetimePool();
 void RegisterServerMetatables(lua_State* L);
 
 class FunctorEventHooks
 {
 public:
-    FunctorEventHooks();
+    FunctorEventHooks(State& state);
     ~FunctorEventHooks();
 
 private:
+    State& state_;
     HitResult* OnDealDamage(bg3se::stats::DealDamageFunctor__ApplyDamageProc* next, HitResult* result, bg3se::stats::DealDamageFunctor* functor, ecs::EntityRef* casterHandle,
         ecs::EntityRef* targetHandle, glm::vec3* position, bool isFromItem, SpellIdWithPrototype* spellId,
         int storyActionId, ActionOriginator* originator, resource::GuidResourceBankBase* classResourceMgr,
@@ -75,7 +75,6 @@ public:
     ~ServerState();
 
     void Initialize() override;
-    bool IsClient() override;
 
     inline OsirisBinding& Osiris()
     {
@@ -85,8 +84,6 @@ public:
     void OnGameSessionLoaded() override;
     void StoryFunctionMappingsUpdated();
 
-    ecs::EntityWorld* GetEntityWorld() override;
-    ecs::EntitySystemHelpersBase* GetEntitySystemHelpers() override;
     EntityReplicationEventHooks* GetReplicationEventHooks() override;
 
     inline ServerEntityReplicationEventHooks& GetServerReplicationEventHooks()
@@ -99,7 +96,7 @@ public:
     {
         VMCallEntry _(this);
         auto L = GetState();
-        lua_checkstack(L, (int)args.size() + 1);
+        lua_checkstack(L, (int)args.size() + 2);
         auto stackSize = lua_gettop(L);
 
         try {
@@ -140,7 +137,6 @@ public:
 
     std::optional<STDString> GetModPersistentVars(STDString const& modTable);
     void RestoreModPersistentVars(STDString const& modTable, STDString const& vars);
-    void OnGameStateChanged(GameState fromState, GameState toState);
 
     bool Query(char const* mod, char const* name, RegistryEntry * func,
         std::vector<CustomFunctionParam> const & signature, OsiArgumentDesc & params);

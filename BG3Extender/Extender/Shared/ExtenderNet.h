@@ -2,10 +2,6 @@
 
 #include <GameDefinitions/Net.h>
 #include <concurrent_queue.h>
-#pragma warning(push)
-#pragma warning(disable:4267)
-#include <Extender/Shared/ExtenderProtocol.pb.h>
-#pragma warning(pop)
 
 BEGIN_NS(net)
 
@@ -21,7 +17,8 @@ class ExtenderMessage : public Message
 {
 public:
     static constexpr NetMessage MessageId = NetMessage::NETMSG_SCRIPT_EXTENDER;
-    static constexpr uint32_t MaxPayloadLength = 0xfffff;
+    static constexpr uint32_t MaxPayloadLength = 0xff000;
+    static constexpr uint32_t MaxTotalMessageLength = 0xfffff;
 
     ExtenderMessage();
     ~ExtenderMessage() override;
@@ -33,11 +30,7 @@ public:
 
     inline MessageWrapper & GetMessage()
     {
-#if defined(_DEBUG)
         return *message_;
-#else
-        return message_;
-#endif
     }
 
     inline bool IsValid() const
@@ -46,11 +39,7 @@ public:
     }
 
 private:
-#if defined(_DEBUG)
-    MessageWrapper* message_{ nullptr };
-#else
-    MessageWrapper message_;
-#endif
+    GameUniquePtr<MessageWrapper> message_;
     bool valid_{ false };
 };
 

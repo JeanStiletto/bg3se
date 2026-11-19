@@ -3,6 +3,7 @@
 BEGIN_NS(vt)
 
 #define VT_EXPECT(expr) if (!(expr)) [[unlikely]] { throw std::runtime_error(#expr); }
+#define VT_RANGE_CHECK(capacity, offset, count, elem) VT_EXPECT(offset <= capacity && count <= (capacity - offset) / sizeof(elem))
 
 FourCCNode FourCCNode::FindNext(uint32_t tag)
 {
@@ -92,6 +93,7 @@ STDWString FourCCNode::ReadString(uint32_t tag)
 
     auto ccVal = val.Node->ValuePtr();
     auto ccSize = val.Node->ValueLength();
+    VT_EXPECT(ccSize >= 2);
     return STDWString((wchar_t const*)ccVal, ccSize / 2 - 1);
 }
 
@@ -121,11 +123,12 @@ struct GTSFile
 
     void ReadHeader()
     {
+        VT_EXPECT(Buf.size() >= sizeof(GTSHeader));
         auto buf = Buf.data();
         Header = reinterpret_cast<GTSHeader*>(buf);
         VT_EXPECT(Header->Magic == GTSHeader::GRPGMagic);
-        VT_EXPECT(Header->CurrentVersion == GTSHeader::CurrentVersion);
-        VT_EXPECT(Header->TileWidth == 0x90 && Header->TileHeight == 0x90 && Header->TileBorder == 8);
+        VT_EXPECT(Header->Version == GTSHeader::CurrentVersion);
+        VT_EXPECT(Header->TileWidth == PaddedTileSize && Header->TileHeight == PaddedTileSize && Header->TileBorder == TileBorderSize);
         VT_EXPECT(Header->PageSize == 1024 * 1024);
         VT_EXPECT(Header->NumLayers == 3);
         VT_EXPECT(Header->NumLevels >= 1 && Header->NumLevels < 12);
@@ -135,7 +138,9 @@ struct GTSFile
     {
         auto buf = Buf.data();
         Layers = std::span<GTSTileSetLayer>(reinterpret_cast<GTSTileSetLayer*>(buf + Header->LayersOffset), Header->NumLayers);
+        VT_RANGE_CHECK(Buf.size(), Header->LayersOffset, Header->NumLayers, GTSTileSetLayer);
         Levels = std::span<GTSTileSetLevel>(reinterpret_cast<GTSTileSetLevel*>(buf + Header->LevelsOffset), Header->NumLevels);
+        VT_RANGE_CHECK(Buf.size(), Header->LevelsOffset, Header->NumLevels, GTSTileSetLevel);
         PerLevelFlatTileIndices.resize(Header->NumLevels);
 
         VT_EXPECT(Levels[0].Width <= 0x1000 && Levels[0].Height <= 0x1000);
@@ -145,6 +150,7 @@ struct GTSFile
             auto off = Levels[i].FlatTileIndicesOffset;
             auto sz = Levels[i].Height * Levels[i].Width * Header->NumLayers;
             PerLevelFlatTileIndices[i] = std::span<uint32_t>(reinterpret_cast<uint32_t*>(buf + off), sz);
+            VT_RANGE_CHECK(Buf.size(), off, sz, uint32_t);
 
             for (auto index : PerLevelFlatTileIndices[i]) {
                 VT_EXPECT((index & 0x80000000u) != 0 || index < Header->NumFlatTileInfos);
@@ -152,11 +158,13 @@ struct GTSFile
         }
 
         ParameterBlocks = std::span<GTSParameterBlockHeader>(reinterpret_cast<GTSParameterBlockHeader*>(buf + Header->ParameterBlockHeadersOffset), Header->ParameterBlockHeadersCount);
+        VT_RANGE_CHECK(Buf.size(), Header->ParameterBlockHeadersOffset, Header->ParameterBlockHeadersCount, GTSParameterBlockHeader);
 
         ParameterBlockBlobs.resize((uint32_t)ParameterBlocks.size());
         for (uint32_t i = 0; i < Header->ParameterBlockHeadersCount; i++)
         {
             void* data = buf + ParameterBlocks[i].FileInfoOffset;
+            VT_RANGE_CHECK(Buf.size(), ParameterBlocks[i].FileInfoOffset, ParameterBlocks[i].ParameterBlockSize, uint8_t);
 
             switch (ParameterBlocks[i].Codec) {
             case GTSCodec::Uniform:
@@ -195,8 +203,11 @@ struct GTSFile
     {
         auto buf = Buf.data();
         PageFiles = std::span<GTSPageFileInfo>(reinterpret_cast<GTSPageFileInfo*>(buf + Header->PageFileMetadataOffset), Header->NumPageFiles);
+        VT_RANGE_CHECK(Buf.size(), Header->PageFileMetadataOffset, Header->NumPageFiles, GTSPageFileInfo);
         PackedTileIDs = std::span<GTSPackedTileID>(reinterpret_cast<GTSPackedTileID*>(buf + Header->PackedTileIDsOffset), Header->NumPackedTileIDs);
+        VT_RANGE_CHECK(Buf.size(), Header->PackedTileIDsOffset, Header->NumPackedTileIDs, GTSPackedTileID);
         FlatTileInfos = std::span<GTSFlatTileInfo>(reinterpret_cast<GTSFlatTileInfo*>(buf + Header->FlatTileInfoOffset), Header->NumFlatTileInfos);
+        VT_RANGE_CHECK(Buf.size(), Header->FlatTileInfoOffset, Header->NumFlatTileInfos, GTSFlatTileInfo);
 
         for (auto const& tileInfo : FlatTileInfos) {
             VT_EXPECT(tileInfo.PackedTileIndex < Header->NumPackedTileIDs);
@@ -216,6 +227,7 @@ struct GTSFile
         auto buf = Buf.data();
         VT_EXPECT(Header->FourCCListSize > 0);
         FourCC = FourCCNode(reinterpret_cast<GTSFourCCMetadata*>(buf + Header->FourCCListOffset), Header->FourCCListSize);
+        VT_RANGE_CHECK(Buf.size(), Header->FourCCListOffset, Header->FourCCListSize, uint8_t);
 
         auto meta = FourCC.Enter('META');
         auto atls = meta.Enter('ATLS');
@@ -300,7 +312,6 @@ public:
 
     uint32_t TotalWidth{ 0 };
     uint32_t TotalHeight{ 0 };
-    uint32_t NextPageFileOffset{ 0 };
 
     void ResizePlacementGrid(uint32_t w, uint32_t h)
     {
@@ -308,7 +319,6 @@ public:
         PlacementGridHeight = h;
         PlacementGrid.resize(w * h);
         std::fill(PlacementGrid.begin(), PlacementGrid.end(), nullptr);
-        NextPageFileOffset = 0;
     }
 
     bool GrowPlacementGrid()
@@ -346,9 +356,6 @@ public:
         tileSet->MergedX = tileSetX * PlacementTileWidth;
         tileSet->MergedY = tileSetY * PlacementTileHeight;
 
-        tileSet->PageFileOffset = NextPageFileOffset;
-        NextPageFileOffset += (uint32_t)tileSet->PageFiles.size();
-
         for (auto y = tileSetY; y < tileSetY + height; y++) {
             for (auto x = tileSetX; x < tileSetX + width; x++) {
                 PlacementGrid[x + y * PlacementGridWidth] = tileSet;
@@ -363,8 +370,14 @@ public:
         auto width = tileSet->Levels[0].Width / PlacementTileWidth;
         auto height = tileSet->Levels[0].Height / PlacementTileHeight;
 
-        for (uint32_t y = 0; y < PlacementGridHeight - height + 1; y++) {
-            for (uint32_t x = 0; x < PlacementGridWidth - width + 1; x++) {
+        // Level N of the tile set is stitched at (MergedX >> N, MergedY >> N), so the position
+        // must be a multiple of the size of a tile on its last level
+        auto alignment = 1u << (tileSet->Levels.size() - 1);
+        auto alignX = std::max(1u, alignment / PlacementTileWidth);
+        auto alignY = std::max(1u, alignment / PlacementTileHeight);
+
+        for (uint32_t y = 0; y + height <= PlacementGridHeight; y += alignY) {
+            for (uint32_t x = 0; x + width <= PlacementGridWidth; x += alignX) {
                 if (TryToPlaceTileSet(tileSet, x, y)) {
                     return true;
                 }
@@ -397,8 +410,13 @@ public:
             startingY = std::max(startingY, tileSet->Levels[0].Height);
         }
 
+        // Placing larger tile sets first avoids fragmenting the grid with aligned placement
+        std::stable_sort(TileSets.data(), TileSets.data() + TileSets.size(), [](GTSFile* a, GTSFile* b) {
+            return a->Levels[0].Width * a->Levels[0].Height > b->Levels[0].Width * b->Levels[0].Height;
+        });
+
         ResizePlacementGrid(
-            std::max(1u, startingX / PlacementTileWidth), 
+            std::max(1u, startingX / PlacementTileWidth),
             std::max(1u, startingY / PlacementTileHeight)
         );
 
@@ -492,6 +510,27 @@ struct FourCCWriter
     }
 };
 
+// Opens an output file in the data directory; falls back to a process-specific
+// file name if the file cannot be opened (eg. it is in use by the game)
+bool OpenOutputFile(STDString const& baseName, char const* extension, STDString& outputPath, std::ofstream& f)
+{
+    outputPath = baseName;
+    outputPath += extension;
+    f.open(GetStaticSymbols().ToPath(outputPath, PathRootType::Data, true).c_str(), std::ios::out | std::ios::binary);
+
+    if (!f.good()) {
+        f.close();
+
+        outputPath = baseName;
+        outputPath += "_";
+        outputPath += std::to_string(GetCurrentProcessId());
+        outputPath += extension;
+        f.open(GetStaticSymbols().ToPath(outputPath, PathRootType::Data, true).c_str(), std::ios::out | std::ios::binary);
+    }
+
+    return f.good();
+}
+
 struct GTSStitchedFile
 {
     uint32_t Index{ 0 };
@@ -505,6 +544,8 @@ struct GTSStitchedFile
     Array<GTSParameterBlockHeader> ParameterBlocks;
     Array<GTSParameterBlockDesc> ParameterBlockBlobs;
     Array<GTSPageFileInfo> PageFiles;
+    // Source tile set of each page file; null for generated page files
+    Array<GTSFile*> PageFileOwners;
     Array<GTSPackedTileID> PackedTileIDs;
     Array<GTSFlatTileInfo> FlatTileInfos;
     Array<FourCCTextureMeta> Textures;
@@ -560,6 +601,9 @@ struct GTSStitchedFile
         std::span<uint32_t>& srcIndices, Array<uint32_t>& dstIndices,
         uint32_t offsetX, uint32_t offsetY, uint32_t offsetFlatTile)
     {
+        VT_EXPECT(offsetX <= dstLevel.Width && srcLevel.Width <= dstLevel.Width - offsetX
+            && offsetY <= dstLevel.Height && srcLevel.Height <= dstLevel.Height - offsetY);
+
         for (uint32_t y = 0; y < srcLevel.Height; y++) {
             for (uint32_t x = 0; x < srcLevel.Width; x++) {
                 for (uint32_t layer = 0; layer < Layers.size(); layer++) {
@@ -584,6 +628,12 @@ struct GTSStitchedFile
         if (sep != StringView::npos) {
             gtsDir = FromUTF8(gtsPath.substr(0, sep + 1));
         }
+
+        // Mip levels of misaligned tile sets would be stitched to the wrong position
+        auto alignment = 1u << (tileSet->Levels.size() - 1);
+        VT_EXPECT((tileSet->MergedX % alignment) == 0 && (tileSet->MergedY % alignment) == 0);
+
+        tileSet->PageFileOffset = PageFiles.size();
 
         for (uint32_t i = 0; i < Layers.size(); i++) {
             Layers[i] = tileSet->Layers[i];
@@ -622,6 +672,7 @@ struct GTSStitchedFile
             pfPath = gtsDir + pfPath;
             wcscpy_s(mergedPf.FileNameBuf, pfPath.c_str());
             PageFiles.push_back(mergedPf);
+            PageFileOwners.push_back(tileSet);
         }
 
         for (auto const& tile : tileSet->PackedTileIDs) {
@@ -735,6 +786,10 @@ struct GTSStitchedFile
         FourCC.EndNode(); // META
     }
 
+    // Generates tiles for mip levels that are not available in the source tile sets
+    // and saves them to a page file next to the merged GTS
+    void BuildMips();
+
     bool Build()
     {
         BuildFourCC();
@@ -747,37 +802,26 @@ struct GTSStitchedFile
         Header.TileWidth = TileSets[0]->Header->TileWidth;
         Header.TileHeight = TileSets[0]->Header->TileHeight;
         Header.TileBorder = TileSets[0]->Header->TileBorder;
-        Header.NumFlatTileInfos = FlatTileInfos.size();
-        Header.NumPackedTileIDs = PackedTileIDs.size();
         Header.PageSize = TileSets[0]->Header->PageSize;
-        Header.NumPageFiles = PageFiles.size();
         Header.FourCCListSize = FourCC.Offset;
-        Header.ParameterBlockHeadersCount = ParameterBlocks.size();
         Header.ThumbnailsOffset = 0;
 
-        OutputPath = "SEMergedTileSet_";
-        OutputPath += std::to_string(Index);
-        OutputPath += ".gts";
+        STDString baseName = "SEMergedTileSet_";
+        baseName += std::to_string(Index);
 
-        auto gtsPath = GetStaticSymbols().ToPath(OutputPath, PathRootType::Data, true);
-        std::ofstream f(gtsPath.c_str(), std::ios::out | std::ios::binary);
-
-        if (!f.good()) {
-            f.close();
-
-            OutputPath = "SEMergedTileSet_";
-            OutputPath += std::to_string(Index);
-            OutputPath += "_";
-            OutputPath += std::to_string(GetCurrentProcessId());
-            OutputPath += ".gts";
-            gtsPath = GetStaticSymbols().ToPath(OutputPath, PathRootType::Data, true);
-            f.open(gtsPath.c_str(), std::ios::out | std::ios::binary);
-
-            if (!f.good()) {
-                ERR("Unable to write merged tileset file '%s'!", OutputPath.c_str());
-                return false;
-            }
+        std::ofstream f;
+        if (!OpenOutputFile(baseName, ".gts", OutputPath, f)) {
+            ERR("Unable to write merged tileset file '%s'!", OutputPath.c_str());
+            return false;
         }
+
+        BuildMips();
+
+        // Mip generation may add tiles, page files and parameter blocks
+        Header.NumFlatTileInfos = FlatTileInfos.size();
+        Header.NumPackedTileIDs = PackedTileIDs.size();
+        Header.NumPageFiles = PageFiles.size();
+        Header.ParameterBlockHeadersCount = ParameterBlocks.size();
 
         f.write((char const*)&Header, sizeof(Header));
 

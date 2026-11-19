@@ -1,14 +1,9 @@
 #pragma once
 
 #include <Lua/LuaHelpers.h>
-#include <Lua/Shared/LuaLifetime.h>
 #include <Lua/Shared/Proxies/LuaEvent.h>
 #include <Lua/Shared/Proxies/LuaEntityProxy.h>
 #include <Lua/Shared/Proxies/LuaPropertyMapHelpers.h>
-#include <Lua/Shared/Proxies/LuaCppClass.h>
-#include <Lua/Shared/Proxies/LuaLightCppObjectMeta.h>
-#include <Lua/Shared/Proxies/LuaCppObjectProxy.h>
-#include <Lua/Shared/Proxies/LuaCppValue.h>
 #include <Lua/Shared/Proxies/LuaEnumValue.h>
 #include <Lua/Shared/Proxies/LuaBitfieldValue.h>
 #include <Lua/Shared/Proxies/LuaUserVariableHolder.h>
@@ -20,7 +15,8 @@
 #include <Lua/Libs/Timer.h>
 #include <Lua/Libs/Level.h>
 #include <Lua/Libs/Net.h>
-#include <GameDefinitions/Ai.h>
+#include <Lua/Libs/StaticData.h>
+#include <Lua/Shared/SharedEvents.h>
 
 #include <mutex>
 #include <unordered_set>
@@ -31,7 +27,6 @@ namespace bg3se::lua
     void PushExtFunction(lua_State * L, char const * func);
     void PushInternalFunction(lua_State * L, char const * func);
     void PushModFunction(lua_State* L, char const* mod, char const* func);
-    LifetimeHandle GetCurrentLifetime();
 
     class ExtensionLibrary
     {
@@ -128,29 +123,10 @@ namespace bg3se::lua
     public:
         static_assert(LUA_EXTRASPACE >= sizeof(LuaExtraSpace), "Should have enough extra space in Lua for state");
 
-        enum RestrictionFlag
-        {
-            // Disable Osiris calls
-            RestrictOsiris = 1 << 0,
-            // Disable handle/guid to object conversion functions (Lua only)
-            RestrictHandleConversion = 1 << 1,
-
-            // Permit calls only available during module load state
-            ScopeModuleLoad = 1 << 16,
-            // Permit calls only available during session load state
-            ScopeSessionLoad = 1 << 17,
-            // Permit calls only available during module resume state
-            ScopeModuleResume = 1 << 18,
-            // Permit calls only available during initial module load state (before loading any files)
-            ScopeModulePreLoad = 1 << 19,
-
-            RestrictAll = 0x0000ffff,
-        };
-
-        uint32_t RestrictionFlags{ 0 };
+        RestrictionFlag RestrictionFlags{ 0 };
         std::unordered_set<int32_t> OverriddenLevelMaps;
 
-        State(ExtensionStateBase& state, uint32_t generationId, bool isServer);
+        State(ExtensionStateBase& state, uint32_t generationId, ContextType context);
         ~State();
 
         State(State const &) = delete;
@@ -168,9 +144,19 @@ namespace bg3se::lua
             return GetExtra(L)->State;
         }
 
+        inline bool IsRestricted(RestrictionFlag flag) const
+        {
+            return (uint32_t)(RestrictionFlags & flag) != 0;
+        }
+
         inline lua_State * GetState()
         {
             return L;
+        }
+
+        inline ContextType GetContextType() const
+        {
+            return contextType_;
         }
 
         inline LuaStateWrapper& GetStateWrapper()
@@ -178,7 +164,7 @@ namespace bg3se::lua
             return L;
         }
 
-        inline uint32_t GetGenerationId()
+        inline uint32_t GetGenerationId() const
         {
             return generationId_;
         }
@@ -257,12 +243,28 @@ namespace bg3se::lua
             return networkRequests_;
         }
 
+        inline res::GuidResourceHelpers& GetGuidResourceHelpers()
+        {
+            return guidResourceHelpers_;
+        }
+
+        // Dialogues held by Ext.StaticData.LoadResource (resource GUID -> UUID of the cached
+        // dialogue), released when the state shuts down
+        inline HashMap<FixedString, FixedString>& GetHeldDialogs()
+        {
+            return heldDialogs_;
+        }
+
+        inline ecs::EntitySystemHelpersBase& GetEntitySystemHelpers() const
+        {
+            return entityHelpers_;
+        }
+
+        ecs::EntityWorld* GetEntityWorld() const;
+
         virtual void Initialize();
         virtual void Shutdown();
-        virtual bool IsClient() = 0;
 
-        virtual ecs::EntityWorld* GetEntityWorld() = 0;
-        virtual ecs::EntitySystemHelpersBase* GetEntitySystemHelpers() = 0;
         virtual EntityReplicationEventHooks* GetReplicationEventHooks() = 0;
 
         EntityComponentEventHooks& GetComponentEventHooks()
@@ -275,24 +277,22 @@ namespace bg3se::lua
             return systemHooks_;
         }
 
+        // Not inline to avoid header dependency on ExtensionState.h
+        lua::EventSubscriberHints& GetEventHints();
+
         void FinishStartup();
         void LoadBootstrap(STDString const& path, STDString const& modTable);
         virtual void OnGameSessionLoading();
         virtual void OnGameSessionLoaded();
-        void OnModuleLoadStarted();
-        void OnStatsLoaded();
-        void OnModuleResume();
         void OnLevelLoading();
-        void OnResetCompleted();
         void OnShutdown();
         virtual void OnUpdate(GameTime const& time);
-        void OnStatsStructureLoaded();
         void OnNetMessageReceived(StringView channel, StringView payload, StringView moduleUuid, int32_t requestId,
             int32_t replyId, UserId userId, bool binary);
         void OnFindPath(AiGrid* self, AiPathId pathId);
 
         template <class... Ret, class... Args>
-        bool CallExtRet(char const * func, uint32_t restrictions, std::tuple<Ret...>& ret, Args... args)
+        bool CallExtRet(char const * func, RestrictionFlag restrictions, std::tuple<Ret...>& ret, Args... args)
         {
             VMCallEntry _(this);
             auto lifetime = lifetimeStack_.GetCurrent();
@@ -302,7 +302,7 @@ namespace bg3se::lua
         }
 
         template <class... Args>
-        bool CallExt(char const * func, uint32_t restrictions, Args... args)
+        bool CallExt(char const * func, RestrictionFlag restrictions, Args... args)
         {
             VMCallEntry _(this);
             auto lifetime = lifetimeStack_.GetCurrent();
@@ -312,22 +312,38 @@ namespace bg3se::lua
         }
 
         template <class TEvent>
-        EventResult ThrowEvent(char const* eventName, TEvent& evt, bool canPreventAction = false, uint32_t restrictions = 0)
+        EventResult ThrowEvent(typename TEvent::ParamsType& evt, std::optional<bool> canPreventAction = {})
         {
-            static_assert(std::is_base_of_v<EventBase, TEvent>, "Event object must be a descendant of EventBase");
+            static_assert(IsEvent<TEvent>, "Event not registered with the event manager");
+
+            if (GetEventHints().ShouldThrowEvent(EventID<TEvent>)) {
+                return ThrowEvent<typename TEvent::ParamsType>(EventID<TEvent>, evt, canPreventAction);
+            } else {
+                return lua::EventResult::Skipped;
+            }
+        }
+
+        template <class TEventParams>
+        EventResult ThrowEvent(EventTypeId eventId, TEventParams& evt, std::optional<bool> canPreventAction = {})
+        {
+            static_assert(std::is_base_of_v<EventBase, TEventParams>, "Event object must be a descendant of EventBase");
+            auto meta = gEventRegistry.Get(eventId);
+
             VMCallEntry _(this);
             PushInternalFunction(L, "_ThrowEvent");
             MakeObjectRef(L, &evt);
-            return DispatchEvent(evt, eventName, canPreventAction, restrictions);
+            return DispatchEvent(evt, meta->LuaEventName, canPreventAction.value_or(meta->CanPreventAction), meta->Restrictions);
         }
 
         std::optional<int> LoadScript(STDString const & script, STDString const & name = "", int globalsIdx = 0);
 
     protected:
         LuaStateWrapper L;
+        ContextType contextType_;
         bool startupDone_{ false };
         uint32_t generationId_;
         ExtensionStateBase& state_;
+        ecs::EntitySystemHelpersBase& entityHelpers_;
 
         LifetimePool lifetimePool_;
         LifetimeStack lifetimeStack_;
@@ -346,15 +362,17 @@ namespace bg3se::lua
         timer::TimerSystem timers_;
         level::PathfindingSystem pathfinding_;
         net::NetworkRequestSystem networkRequests_;
+        res::GuidResourceHelpers guidResourceHelpers_;
+        HashMap<FixedString, FixedString> heldDialogs_;
 
         void OpenLibs();
-        EventResult DispatchEvent(EventBase& evt, char const* eventName, bool canPreventAction, uint32_t restrictions);
+        EventResult DispatchEvent(EventBase& evt, FixedString const& eventName, bool canPreventAction, RestrictionFlag restrictions);
     };
 
     class Restriction
     {
     public:
-        inline Restriction(State & state, uint32_t flags)
+        inline Restriction(State & state, RestrictionFlag flags)
             : state_(state), oldFlags_(state_.RestrictionFlags)
         {
             state_.RestrictionFlags |= flags;
@@ -367,33 +385,7 @@ namespace bg3se::lua
 
     private:
         State & state_;
-        uint32_t oldFlags_;
-    };
-
-
-    struct DoConsoleCommandEvent : public EventBase
-    {
-        STDString Command;
-    };
-
-    struct TickEvent : public EventBase
-    {
-        GameTime Time;
-    };
-
-    struct NetMessageEvent : public EventBase
-    {
-        StringView Channel;
-        StringView Payload;
-        std::optional<Guid> Module;
-        std::optional<net::RequestId> RequestId;
-        UserId UserID;
-        bool Binary{ false };
-    };
-
-    struct FindPathEvent : public EventBase
-    {
-        AiPath* Path{ nullptr };
+        RestrictionFlag oldFlags_;
     };
 }
 

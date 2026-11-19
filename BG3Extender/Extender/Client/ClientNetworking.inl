@@ -1,5 +1,5 @@
-#include <stdafx.h>
 #include <Extender/Client/ClientNetworking.h>
+#include <Extender/Client/ExtensionStateClient.h>
 #include <Extender/ScriptExtender.h>
 
 BEGIN_NS(ecl)
@@ -44,7 +44,7 @@ void ExtenderProtocol::ProcessExtenderMessage(net::MessageContext& context, net:
 
     case net::MessageWrapper::kS2CKick:
     {
-        gExtender->GetLibraryManager().ShowStartupError(msg.s2c_kick().message().c_str(), true);
+        gExtender->GetLibraryManager().ShowStartupError(msg.s2c_kick().message().data(), true);
         break;
     }
 

@@ -175,20 +175,22 @@ Array<STDString> GetCommandLineParams()
 
 dlg::DialogManager* GetDialogManager(lua_State* L)
 {
-    if (gExtender->GetServer().IsInContext()) {
-        auto ds = State::FromLua(L)->GetEntitySystemHelpers()->GetSystem<esv::DialogSystem>();
+    if (State::FromLua(L)->GetContextType() == ContextType::Server) {
+        auto ds = State::FromLua(L)->GetEntitySystemHelpers().GetSystem<esv::DialogSystem>();
         return ds ? ds->GameInterface.DialogManager : nullptr;
     } else {
-        return nullptr;
+        // The client has its own manager, with its own copies of the dialogues
+        auto ts = State::FromLua(L)->GetEntitySystemHelpers().GetSystem<ecl::TimelineSystem>();
+        return ts ? ts->DialogManager : nullptr;
     }
 }
 
 UserReturn GetGameState(lua_State* L)
 {
-    if (gExtender->GetServer().IsInContext()) {
-        push(L, GetStaticSymbols().GetServerState());
-    } else {
+    if (State::FromLua(L)->GetContextType() == ContextType::Client) {
         push(L, GetStaticSymbols().GetClientState());
+    } else {
+        push(L, GetStaticSymbols().GetServerState());
     }
 
     return 1;

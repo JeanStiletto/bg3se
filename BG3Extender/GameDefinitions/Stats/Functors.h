@@ -5,7 +5,6 @@
 #include <GameDefinitions/Interrupt.h>
 #include <GameDefinitions/Hit.h>
 #include <GameDefinitions/Misc.h>
-#include <Lua/LuaHelpers.h>
 
 BEGIN_NS(stats)
 
@@ -213,9 +212,10 @@ struct Functors : public stats::CNamedElementManager<Functor>
     // Lua getter helpers
     Array<Functor*>* LuaGetFunctorList() const;
     Functor* AddNew(FunctorId action);
+    bool RemoveFunctor(Functor* action);
     //# P_GETTER(FunctorList, LuaGetFunctorList)
     //# P_FUN(AddNew, stats::Functors::AddNew)
-    //# P_FUN(Remove, stats::Functors::Remove)
+    //# P_FUN(Remove, stats::Functors::RemoveFunctor)
 };
 
 

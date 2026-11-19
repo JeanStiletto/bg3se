@@ -11,6 +11,7 @@
 #include <GameDefinitions/Stats/Cache.inl>
 #include <GameDefinitions/Stats/StatsObject.inl>
 #include <GameDefinitions/Stats/StatsObjectLua.inl>
+#include <GameDefinitions/Stats/StatsLua.inl>
 
 BEGIN_NS(stats)
 
@@ -460,6 +461,9 @@ std::optional<STDString*> RPGStats::GetConditions(int conditionsId)
 
 int RPGStats::GetOrCreateConditions(STDString const& conditions)
 {
+    auto cachedId = gStatStructureCache.GetCachedCondition(conditions);
+    if (cachedId) return *cachedId;
+
     if (conditions.empty()) {
         return -1;
     }

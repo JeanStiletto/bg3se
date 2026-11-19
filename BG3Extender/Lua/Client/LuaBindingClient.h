@@ -10,9 +10,6 @@ BEGIN_NS(ecl::lua)
 
 using namespace bg3se::lua;
 
-LifetimeHandle GetClientLifetime();
-LifetimePool& GetClientLifetimePool();
-
 class ExtensionLibraryClient : public ExtensionLibrary
 {
 public:
@@ -30,21 +27,14 @@ public:
     ~ClientState();
 
     void Initialize() override;
-    bool IsClient() override;
     void OnUpdate(GameTime const& time) override;
 
-    ecs::EntityWorld* GetEntityWorld() override;
-    ecs::EntitySystemHelpersBase* GetEntitySystemHelpers() override;
     EntityReplicationEventHooks* GetReplicationEventHooks() override;
 
     inline ClientEntityReplicationEventHooks& GetClientReplicationEventHooks()
     {
         return replicationHooks_;
     }
-
-    void OnGameStateChanged(GameState fromState, GameState toState);
-    bool IsEventCancelable(SDL_Event* event);
-    void OnInputEvent(SDL_Event* event, int* result);
 
     UIEventHooks& GetUIEvents()
     {
@@ -56,14 +46,24 @@ public:
         return deferredUIEvents_;
     }
 
-    extui::IMGUIObjectManager& IMGUI();
+    extui::IMGUIObjectManager& IMGUI()
+    {
+        return *imgui_;
+    }
+
+    // Values boxed by Ext.UI.Box(), kept alive until the end of the frame
+    inline Array<Noesis::Ptr<Noesis::BaseComponent>>& GetBoxedValues()
+    {
+        return boxedValues_;
+    }
 
 private:
     ExtensionLibraryClient library_;
     ClientEntityReplicationEventHooks replicationHooks_;
     UIEventHooks uiEvents_;
     DeferredUIEvents deferredUIEvents_;
-    extui::IMGUIObjectManager* imgui_{ nullptr };
+    GameUniquePtr<extui::IMGUIObjectManager> imgui_;
+    Array<Noesis::Ptr<Noesis::BaseComponent>> boxedValues_;
 };
 
 END_NS()

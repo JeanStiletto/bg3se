@@ -36,6 +36,7 @@ struct StaticSymbols : Noncopyable<StaticSymbols>
     ThreadRegistry::RequestThreadIndexProc* ls__ThreadRegistry__RequestThreadIndex{ nullptr };
     FileReader__CtorProc* ls__FileReader__ctor{ nullptr };
     FileReader__DtorProc* ls__FileReader__dtor{ nullptr };
+    FileSystem__CollectFilesWithGlobProc* ls__FileSystem__CollectFilesWithGlob{ nullptr };
     STDString** ls__PathRoots{ nullptr };
     App__CtorProc* App__Ctor{ nullptr };
     App__UpdatePathsProc* App__UpdatePaths{ nullptr };
@@ -46,6 +47,8 @@ struct StaticSymbols : Noncopyable<StaticSymbols>
     ecl::EoCClient__HandleErrorProc* ecl__EoCClient__HandleError{ nullptr };
     ecl::CursorControl** ecl__gCursorControl{ nullptr };
     ecl::DragDropManager** ls__gDragDropManager{ nullptr };
+
+    dlg::DialogManager__PerformDialogLoad* dlg__DialogManager__PerformDialogLoad{ nullptr };
 
     TranslatedStringRepository** ls__gTranslatedStringRepository{ nullptr };
     TranslatedStringKeyManager** ls__gTranslatedStringKeyManager{ nullptr };
@@ -154,6 +157,7 @@ struct StaticSymbols : Noncopyable<StaticSymbols>
     void* Noesis__MouseEventArgs__Ctor{ nullptr };
 
     void* ui__DataContextProvider__ExecuteCommandQueues{ nullptr };
+    void* ui__deferred__PredicatesManager__UpdateFromUI{ nullptr };
 
     GlobalSwitches** ls__GlobalSwitches{ nullptr };
 
@@ -264,8 +268,8 @@ struct StaticSymbols : Noncopyable<StaticSymbols>
 
     void CanonicalizePath(STDString & path) const;
     STDString ToPath(StringView path, PathRootType root, bool canonicalize = true) const;
-    FileReaderPin MakeFileReader(StringView path, PathRootType root = PathRootType::Data, bool canonicalize = true) const;
-    FileReaderPin MakeFileReaderAbsolute(StringView path) const;
+    FileReaderPin MakeFileReader(StringView path, PathRootType root = PathRootType::Data, bool canonicalize = true, FileMappingType mapping = FileMappingType::MemoryMapped, FileOpenFlags flags = FileOpenFlags::Default) const;
+    FileReaderPin MakeFileReaderAbsolute(StringView path, FileMappingType mapping = FileMappingType::MemoryMapped, FileOpenFlags flags = FileOpenFlags::Default) const;
     void DestroyFileReader(FileReader* reader);
     bool FileExists(StringView path, PathRootType root = PathRootType::Data, bool canonicalize = true) const;
 };

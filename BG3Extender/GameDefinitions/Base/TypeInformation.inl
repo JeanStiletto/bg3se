@@ -90,7 +90,7 @@ void TypeInformation::DeferredInitialize()
         KeyType.GetStatic()->DeferredInitialize();
         ElementType.GetStatic()->DeferredInitialize();
         if (!TypeName && KeyType && ElementType) {
-            TypeName = FixedString(STDString("LegacyMap<") + KeyType.Get().TypeName.GetString() + ", " + ElementType.Get().TypeName.GetString() + ">");
+            TypeName = FixedString(STDString("Map<") + KeyType.Get().TypeName.GetString() + ", " + ElementType.Get().TypeName.GetString() + ">");
             TypeInformationRepository::GetInstance().RegisterType(this);
         }
         break;
@@ -251,6 +251,14 @@ void TypeInformationRepository::Initialize()
     ivec4.ElementType = GetStaticTypeInfo(Overload<int32_t>{});
     auto& i16vec2 = RegisterStaticType<glm::i16vec2>("i16vec2", LuaTypeId::Array);
     i16vec2.ElementType = GetStaticTypeInfo(Overload<int16_t>{});
+
+    auto& dvec2 = RegisterStaticType<glm::dvec2>("dvec2", LuaTypeId::Array);
+    dvec2.ElementType = GetStaticTypeInfo(Overload<double>{});
+    auto& dvec3 = RegisterStaticType<glm::dvec3>("dvec3", LuaTypeId::Array);
+    dvec3.ElementType = GetStaticTypeInfo(Overload<double>{});
+    auto& dvec4 = RegisterStaticType<glm::dvec4>("dvec4", LuaTypeId::Array);
+    dvec4.ElementType = GetStaticTypeInfo(Overload<double>{});
+
     auto& vec2 = RegisterStaticType<glm::vec2>("vec2", LuaTypeId::Array);
     vec2.ElementType = GetStaticTypeInfo(Overload<float>{});
     auto& vec3 = RegisterStaticType<glm::vec3>("vec3", LuaTypeId::Array);
@@ -259,6 +267,7 @@ void TypeInformationRepository::Initialize()
     vec4.ElementType = GetStaticTypeInfo(Overload<float>{});
     auto& avec4 = RegisterStaticType<glm::aligned_highp_vec4>("avec4", LuaTypeId::Array);
     avec4.ElementType = GetStaticTypeInfo(Overload<float>{});
+
     auto& quat = RegisterStaticType<glm::quat>("quat", LuaTypeId::Array);
     quat.ElementType = GetStaticTypeInfo(Overload<float>{});
     auto& mat3 = RegisterStaticType<glm::mat3>("mat3", LuaTypeId::Array);
@@ -382,12 +391,13 @@ TypeInformation& TypeInformationRepository::RegisterType(char const* name, LuaTy
 
 StaticTypeInformationRepository gStaticTypeInformationRepository;
 
-void StaticTypeInformationRepository::Initialize(int32_t numStructs, int32_t numEnums, int32_t numBitfields)
+void StaticTypeInformationRepository::Initialize(int32_t numStructs, int32_t numEnums, int32_t numBitfields, int32_t numEvents)
 {
     se_assert(structs_.empty());
     structs_.resize(numStructs);
     enums_.resize(numEnums);
     bitfields_.resize(numBitfields);
+    events_.resize(numEvents);
 }
 
 void StaticTypeInformationRepository::RegisterStruct(TypeInformation& ty, StructTypeId id)
@@ -409,6 +419,13 @@ void StaticTypeInformationRepository::RegisterBitfield(TypeInformation& ty, Bitf
     se_assert((uint32_t)id < bitfields_.size());
     se_assert(bitfields_[(int32_t)id].Type == nullptr);
     bitfields_[(int32_t)id].Type = &ty;
+}
+
+void StaticTypeInformationRepository::RegisterEvent(TypeInformation& ty, EventTypeId id)
+{
+    se_assert((uint32_t)id < events_.size());
+    se_assert(events_[(int32_t)id].Type == nullptr);
+    events_[(int32_t)id].Type = &ty;
 }
 
 END_SE()

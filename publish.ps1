@@ -1,4 +1,5 @@
 param($Channel)
+$ErrorActionPreference = "Stop"
 
 if ($Channel -ne "Devel" -And $Channel -ne "Release" -And $Channel -ne "Nightly") {
 	Write-Error -Message "Usage: publish.ps1 <Channel>"
@@ -70,6 +71,9 @@ function Build-Extender
 
 	Write-Output " ===== BUILDING GAME EXTENDER ===== "
 	msbuild BG3Tools.sln "/p:Configuration=Game Release" /t:Build /m /nologo /verbosity:quiet /consoleloggerparameters:summary
+    if ($LASTEXITCODE -ne 0) {
+        Write-Error "Build failed: $LASTEXITCODE"
+    }
 	
 	Write-Output " ===== BUILDING SYMTAB ===== "
 	x64\Release\SymbolTableGenerator.exe "x64\Game Release\BG3ScriptExtender.pdb" "x64\Game Release\BG3ScriptExtender.symtab"
@@ -87,7 +91,6 @@ function Create-PDBDir
 	Copy-Item "x64\Release\CrashReporter.exe" -Destination $PDBDir\CrashReporter.exe
 	Copy-Item "x64\Game Release\BG3ScriptExtender.dll" -Destination $PDBDir\BG3ScriptExtender.dll
 	Copy-Item "x64\Game Release\BG3ScriptExtender.symtab" -Destination $PDBDir\BG3ScriptExtender.symtab
-	Copy-Item External\protobuf\bin\libprotobuf-lite.dll -Destination $PDBDir\libprotobuf-lite.dll
 
 	if ($Channel -eq "Devel" -Or $Channel -eq "Nightly") {
 		New-Item $PDBDir\DAP -ItemType "directory"
@@ -106,7 +109,6 @@ function Create-Update-Package ($BuildDir, $ZipPath)
 	git show -s --format="BG3SE Version: Commit %H, %cD" > $BuildDir\Version.txt
 
 	Copy-Item "x64\Release\CrashReporter.exe" -Destination $BuildDir\CrashReporter.exe
-	Copy-Item External\protobuf\bin\libprotobuf-lite.dll -Destination $BuildDir\libprotobuf-lite.dll
 	
 	Copy-Item "x64\Game Release\BG3ScriptExtender.dll" -Destination $BuildDir\BG3ScriptExtender.dll
 	Copy-Item "x64\Game Release\BG3ScriptExtender.symtab" -Destination $BuildDir\BG3ScriptExtender.symtab
@@ -120,7 +122,6 @@ function Create-Offline-Package ($BuildDir, $ZipPath)
 	Remove-Item $BuildDir -Recurse -ErrorAction SilentlyContinue
 	New-Item $BuildDir -ItemType "directory"
 
-	Copy-Item External\protobuf\bin\libprotobuf-lite.dll -Destination $BuildDir\libprotobuf-lite.dll
 	Copy-Item "x64\Game Release\BG3ScriptExtender.dll" -Destination $BuildDir\DWrite.dll
 	
 	Remove-Item $ZipPath -ErrorAction SilentlyContinue

@@ -15,9 +15,9 @@ public:
     ExtensionState();
     ~ExtensionState() override;
 
-    lua::State * GetLua() override;
-    ModManager * GetModManager() override;
-    bg3se::LevelManager * GetLevelManager() override;
+    lua::State * GetLua() const override;
+    ModManager * GetModManager() const override;
+    bg3se::LevelManager * GetLevelManager() const override;
     void OnUpdate(GameTime const& time) override;
 
     lua::ClientState* GetClientLua()
@@ -29,7 +29,7 @@ public:
         }
     }
 
-    inline char const * GetBootstrapFileName() override
+    inline char const * GetBootstrapFileName() const override
     {
         return "BootstrapClient.lua";
     }
@@ -39,7 +39,6 @@ public:
 protected:
     friend LuaStatePin<ExtensionState, lua::ClientState>;
     std::unique_ptr<lua::ClientState> Lua;
-    uint32_t nextGenerationId_{ 1 };
 
     concurrency::concurrent_queue<SDL_Event> deferredInputEvents_;
 
@@ -47,6 +46,7 @@ protected:
     void InitializeLuaState() override;
     void BootstrapLua() override;
     void FireInputEvents();
+    void FireInputEvent(SDL_Event* event, int* result);
 };
 
 END_NS()

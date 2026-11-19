@@ -17,13 +17,13 @@ namespace bg3se::esv
         ~ExtensionState() override;
 
         void Reset() override;
-        lua::State * GetLua() override;
-        ModManager * GetModManager() override;
-        bg3se::LevelManager* GetLevelManager() override;
+        lua::State * GetLua() const override;
+        ModManager * GetModManager() const override;
+        bg3se::LevelManager* GetLevelManager() const override;
         void OnUpdate(GameTime const& time) override;
         void OnGameSessionLoading() override;
 
-        inline char const * GetBootstrapFileName() override
+        inline char const * GetBootstrapFileName() const override
         {
             return "BootstrapServer.lua";
         }
@@ -43,7 +43,6 @@ namespace bg3se::esv
         friend LuaStatePin<ExtensionState, lua::ServerState>;
         std::unique_ptr<lua::ServerState> Lua;
         std::unordered_map<FixedString, STDString> cachedPersistentVars_;
-        uint32_t nextGenerationId_{ 1 };
 
         void ShutdownLuaState() override;
         void InitializeLuaState() override;

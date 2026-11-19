@@ -705,6 +705,7 @@ sources = [
     'GameDefinitions/Stats/Entries.h',
     'GameDefinitions/Physics.h',
     'GameDefinitions/Picking.h',
+    'GameDefinitions/RenderFramework.h',
     'GameDefinitions/Render.h',
     'GameDefinitions/Resources.h',
     'GameDefinitions/Skeleton.h',
@@ -721,6 +722,7 @@ sources = [
     'GameDefinitions/Controllers/Controller.h',
     'GameDefinitions/Controllers/OsirisTask.h',
     'Lua/Shared/ExposedTypes.h',
+    'Lua/Shared/SharedEvents.h',
     'Lua/Client/ClientEvents.h',
     'Lua/Server/ServerEvents.h',
 ]
@@ -728,6 +730,12 @@ sources = [
 
 def get_most_recent_change():
     mtime = 0
+    
+    for file in os.listdir('GameDefinitions/PropertyMaps'):
+        if file.endswith('.inl'):
+            fmtime = os.path.getmtime('GameDefinitions/PropertyMaps/' + file)
+            mtime = fmtime if fmtime > mtime else mtime
+
     for source in sources:
         fmtime = os.path.getmtime(source)
         mtime = fmtime if fmtime > mtime else mtime
@@ -810,11 +818,12 @@ if cur_names != propmap_names + preprocessor.names:
 else:
     print("No property map name changes detected")
 
-if cur_maps != propmap + preprocessor.lines:
-    with open('GameDefinitions/Generated/PropertyMaps.inl', 'w') as f:
-        f.write(propmap + preprocessor.lines)
-else:
+if cur_maps == propmap + preprocessor.lines:
     print("No property map changes detected")
+
+# Always rewrite PropertyMaps.inl as change detection is based on that
+with open('GameDefinitions/Generated/PropertyMaps.inl', 'w') as f:
+    f.write(propmap + preprocessor.lines)
 
 if cur_components != component_names:
     with open('GameDefinitions/Generated/ComponentTypes.inl', 'w') as f:
@@ -826,6 +835,7 @@ property_meta = '#pragma once\n'
 property_meta += 'BEGIN_SE()\n'
 property_meta += 'static constexpr int StructRegistrySize = ' + str(shared.next_struct_id) + ';\n'
 property_meta += 'END_SE()\n'
+
 if cur_meta != property_meta:
     with open('GameDefinitions/Generated/PropertyMapMeta.h', 'w') as f:
         f.write(property_meta)

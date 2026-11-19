@@ -1,3 +1,4 @@
+#include <Lua/LuaHelpers.h>
 #include <Lua/Shared/Proxies/LuaPropertyMap.h>
 
 BEGIN_NS(lua)
@@ -316,7 +317,7 @@ PropertyOperationResult CustomPropertyManager::SetProperty(lua_State* L, Generic
 
     if (customProp->Setter) {
         push(L, customProp->Setter);
-        LightObjectProxyMetatable::Make(L, pm, object, State::FromLua(L)->GetCurrentLifetime());
+        LightObjectProxyMetatable::Make(L, pm, object, GetCurrentLifetime(L));
         lua_pushvalue(L, index);
 
         if (lua_pcall(L, 2, 0, 0) != LUA_OK) {
@@ -332,6 +333,7 @@ PropertyOperationResult CustomPropertyManager::SetProperty(lua_State* L, Generic
 void SerializeRawObject(lua_State* L, void const* obj, GenericPropertyMap const& pm)
 {
     StackCheck _(L, 1);
+    lua_checkstack(L, 3);
     lua_createtable(L, 0, (int)pm.Properties.size());
     for (auto it : pm.IterableProperties) {
         auto const& prop = pm.Properties.values()[it.Value()];

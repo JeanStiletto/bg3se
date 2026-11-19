@@ -1,5 +1,10 @@
 #include "stdafx.h"
 #include <Extender/ScriptExtender.h>
+#include <Extender/Client/ExtensionStateClient.h>
+#include <Extender/Server/ExtensionStateServer.h>
+#include <Osiris/Debugger/DebugInterface.h>
+#include <Lua/Debugger/LuaDebugger.h>
+#include <Lua/Debugger/LuaDebugMessages.h>
 #include <Extender/Shared/Console.h>
 #include <GameDefinitions/Stats/Cache.h>
 #include "Version.h"
@@ -7,6 +12,12 @@
 #include <iomanip>
 #include <chrono>
 
+#pragma warning(push)
+#pragma warning(disable:4267)
+#include <Extender/Shared/ExtenderProtocol.pb.h>
+#pragma warning(pop)
+
+#include <Extender/Shared/API.inl>
 #include <Extender/Shared/UpdaterAPI.inl>
 #include <Extender/Shared/StatLoadOrderHelper.inl>
 #include <Extender/Shared/UserVariables.inl>
@@ -38,10 +49,14 @@ void LuaDebugThreadRunner(LuaDebugInterface& intf)
 ScriptExtender::ScriptExtender()
     : server_(config_),
     client_(config_),
-    imgui_(client_.GetSDL())
+    imgui_(client_.GetSDL()),
+    api_(new APIHelpers())
 {
     gCoreLibPlatformInterface.GlobalConsole = new DebugConsole();
 }
+
+ScriptExtender::~ScriptExtender()
+{}
 
 void ScriptExtender::WarnIfOffline()
 {
@@ -252,12 +267,8 @@ void ScriptExtender::OnStatsLoadGuarded(stats::RPGStats__LoadProc* wrapped, stat
     statLoadOrderHelper_.OnLoadStarted();
     client_.LoadExtensionState(ExtensionStateContext::Load);
 
-    {
-        ecl::LuaClientPin lua(client_.GetExtensionState());
-        if (lua) {
-            lua->OnModuleLoadStarted();
-        }
-    }
+    lua::EmptyEventParams evt;
+    client_.GetExtensionState().ThrowEvent<ModuleLoadStartedEvent>(evt);
 
     {
         DisableCrashReporting _;
@@ -323,6 +334,7 @@ void ScriptExtender::OnECSUpdateGuarded(ecs::EntityWorld__UpdateProc* wrapped, e
             }
         }
     } else {
+        DisableCrashReporting _;
         wrapped(entityWorld, time);
     }
 }
@@ -563,6 +575,7 @@ void ScriptExtender::PostStartup()
     // We need to initialize the function library here, as GlobalAllocator isn't available in Init().
     if (Libraries.PostStartupFindLibraries()) {
         lua::InitObjectProxyPropertyMaps();
+        lua::InitEventRegistry();
         TypeInformationRepository::GetInstance().Initialize();
         lua::RegisterLibraries();
         TypeInformationRepository::GetInstance().Finalize();

@@ -25,6 +25,7 @@ P_RO(IsBuiltin)
 P_RO(ModuleRole)
 P_RO(ComponentName)
 P_RO(SystemName)
+P_RO(EventName)
 END_CLS()
 
 
@@ -92,6 +93,8 @@ BEGIN_CLS(stats::FunctorGroup)
 P(TextKey)
 // Lua read-only helper until RO properties or transparent index support is added
 P_GETTER(Functors, GetFunctors)
+P_FUN(AddNew, stats::FunctorGroup::AddNew)
+P_FUN(Remove, stats::FunctorGroup::Remove)
 END_CLS()
 
 
@@ -143,4 +146,14 @@ END_CLS()
 BEGIN_CLS(gn::GenomeVariant)
 P_GETTER(Type, GetTypeName)
 P_GETTER(Value, LuaGetValue)
+END_CLS()
+
+
+BEGIN_CLS(lua::EventBase)
+P_RO(Name)
+P_RO(CanPreventAction)
+P_RO(ActionPrevented)
+P_RO(Stopped)
+P_FUN(StopPropagation, lua::EventBase::StopPropagation)
+P_FUN(PreventAction, lua::EventBase::PreventAction)
 END_CLS()

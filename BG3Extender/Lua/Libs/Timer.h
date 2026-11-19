@@ -80,12 +80,14 @@ private:
     HashMap<FixedString, LuaDelegate<void(RegistryEntry, TimerHandle)>> persistentCallbacks_;
     std::priority_queue<TimerQueueEntry, Vector<TimerQueueEntry>, std::greater<TimerQueueEntry>> queue_;
     Array<PersistentTimer> pendingRestore_;
+    Array<TimerHandle> pendingRepeat_;
 
     State& state_;
     DeferredLuaDelegateQueue& eventQueue_;
     uint64_t handleFlags_{ 0 };
     double lastUpdate_{ .0f };
 
+    BaseTimer* Find(TimerHandle handle);
     void FireTimer(TimerQueueEntry const& entry);
     void RepeatOrReleaseTimer(BaseTimer& timer);
     void QueueTimer(BaseTimer const& timer);
@@ -95,7 +97,7 @@ private:
 class TimerSystem
 {
 public:
-    TimerSystem(State& state, bool isServer);
+    TimerSystem(State& state, ContextType context);
 
     inline TimerManager& RealtimeTimer()
     {
@@ -109,7 +111,7 @@ public:
 
     inline bool SupportsPersistence() const
     {
-        return isServer_;
+        return contextType_ == ContextType::Server;
     }
 
     void Update(double time);
@@ -123,7 +125,7 @@ private:
     TimerManager realtime_;
     TimerManager game_;
     DeferredLuaDelegateQueue eventQueue_;
-    bool isServer_;
+    ContextType contextType_;
 };
 
 END_NS()

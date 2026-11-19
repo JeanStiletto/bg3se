@@ -17,10 +17,14 @@ struct FileReader;
 struct AiGrid;
 struct Visual;
 
+using CoreLibInitProc = void (void*);
+
 using AiPathId = int32_t;
 
-using FileReader__CtorProc = FileReader* (FileReader* self, Path const& path, unsigned int type, unsigned int unknown);
+using FileReader__CtorProc = FileReader* (FileReader* self, Path const& path, unsigned int type, unsigned int openFlags);
 using FileReader__DtorProc = void (FileReader* self);
+
+using FileSystem__CollectFilesWithGlobProc = void (Path const& path, StringView const& glob, bool recursive, Array<Path>& paths, bool checkPackedFiles);
 
 using AiGrid__FindPathProc = void(AiGrid* self, AiPathId pathId);
 using AiGrid__FindPathImmediateProc = bool(AiGrid* self, AiPathId pathId);
@@ -123,7 +127,28 @@ END_NS()
 BEGIN_NS(ui)
 
 struct DataContextProvider;
+struct DeferredPredicatesManager;
 
 using DataContextProvider__ExecuteCommandQueuesProc = void(DataContextProvider*, void* /* ls::AnyView* */);
+using DeferredPredicatesManager__UpdateFromUIProc = void(DeferredPredicatesManager*);
+
+END_NS()
+
+BEGIN_NS(resource)
+
+struct DialogResource;
+
+END_NS()
+
+BEGIN_NS(dlg)
+
+struct Dialog;
+struct DialogNode;
+struct DialogManager;
+
+using CustomNodeVisitorProc = bool (ObjectVisitor&, DialogNode&, void*);
+
+// Loads a dialogue into the manager's cache, or takes another reference on the cached copy
+using DialogManager__PerformDialogLoad = Dialog* (DialogManager* self, resource::DialogResource const* Resource, CustomNodeVisitorProc* CustomNodeVisitor, void* CustomNodeVisitData);
 
 END_NS()

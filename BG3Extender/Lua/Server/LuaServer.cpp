@@ -5,55 +5,22 @@
 #include <Lua/Server/LuaBindingServer.h>
 #include <Lua/LuaSerializers.h>
 #include <Extender/ScriptExtender.h>
+#include <Extender/Server/ExtensionStateServer.h>
 #include <Extender/Shared/ScriptHelpers.h>
+#include <Extender/Shared/API.h>
+#include <Lua/Debugger/LuaDebugger.h>
 #include <GameDefinitions/Components/All.h>
 #include <GameDefinitions/GuidResources.h>
 #include <GameDefinitions/Resources.h>
 #include <GameDefinitions/Net.h>
 #include <GameDefinitions/Level.h>
 
-#include <Lua/LevelIteratorFunctions.inl>
 #include <Lua/Server/FunctorEvents.inl>
 #include <Lua/Server/ServerEntityReplicationEvents.inl>
-
-
-
-namespace bg3se::lua
-{
-    LifetimeHandle GetCurrentLifetime()
-    {
-        if (gExtender->GetServer().IsInContext()) {
-            return esv::lua::GetServerLifetime();
-        } else {
-            return ecl::lua::GetClientLifetime();
-        }
-    }
-
-    LifetimePool& GetLifetimePool()
-    {
-        if (gExtender->GetServer().IsInContext()) {
-            return esv::lua::GetServerLifetimePool();
-        } else {
-            return ecl::lua::GetClientLifetimePool();
-        }
-    }
-}
 
 namespace bg3se::esv::lua
 {
     using namespace bg3se::lua;
-
-    LifetimeHandle GetServerLifetime()
-    {
-        se_assert(gExtender->GetServer().IsInContext());
-        return esv::ExtensionState::Get().GetLua()->GetCurrentLifetime();
-    }
-
-    LifetimePool& GetServerLifetimePool()
-    {
-        se_assert(gExtender->GetServer().IsInContext());
-        return esv::ExtensionState::Get().GetLua()->GetLifetimePool();
-    }
 
     int RegisterOsirisListener(lua_State* L)
     {
@@ -132,8 +99,9 @@ namespace bg3se::esv::lua
     }
 
     ServerState::ServerState(ExtensionState& state, uint32_t generationId)
-        : State(state, generationId, true),
+        : State(state, generationId, ContextType::Server),
         osiris_(state),
+        functorHooks_(*this),
         replicationHooks_(*this)
     {}
 
@@ -150,11 +118,6 @@ namespace bg3se::esv::lua
         }
     }
 
-    bool ServerState::IsClient()
-    {
-        return false;
-    }
-
     void ServerState::Initialize()
     {
         State::Initialize();
@@ -163,9 +126,9 @@ namespace bg3se::esv::lua
 
         library_.Register(L);
 
-        gExtender->GetServer().GetExtensionState().LuaLoadBuiltinFile("ServerStartup.lua");
+        GetExtensionState().LuaLoadBuiltinFile("ServerStartup.lua");
         // Ext is not writeable after loading SandboxStartup!
-        gExtender->GetServer().GetExtensionState().LuaLoadBuiltinFile("SandboxStartup.lua");
+        GetExtensionState().LuaLoadBuiltinFile("SandboxStartup.lua");
 
         auto debugger = gExtender->GetLuaDebugger();
         if (debugger) {
@@ -174,20 +137,10 @@ namespace bg3se::esv::lua
     }
 
 
-    void ServerState::OnGameStateChanged(GameState fromState, GameState toState)
-    {
-        GameStateChangedEvent params{
-            .FromState = fromState, 
-            .ToState = toState
-        };
-        ThrowEvent("GameStateChanged", params, false, 0);
-    }
-
-
     std::optional<STDString> ServerState::GetModPersistentVars(STDString const& modTable)
     {
         std::tuple<std::optional<char const*>> ret;
-        if (CallExtRet("_GetModPersistentVars", RestrictAll, ret, modTable)) {
+        if (CallExtRet("_GetModPersistentVars", RestrictionFlag::All, ret, modTable)) {
             return std::get<0>(ret);
         } else {
             return {};
@@ -197,20 +150,9 @@ namespace bg3se::esv::lua
 
     void ServerState::RestoreModPersistentVars(STDString const& modTable, STDString const& vars)
     {
-        CallExt("_RestoreModPersistentVars", RestrictAll, modTable, vars);
+        CallExt("_RestoreModPersistentVars", RestrictionFlag::All, modTable, vars);
     }
 
-
-    ecs::EntityWorld* ServerState::GetEntityWorld()
-    {
-        return gExtender->GetServer().GetEntityHelpers().GetEntityWorld();
-    }
-
-
-    ecs::EntitySystemHelpersBase* ServerState::GetEntitySystemHelpers()
-    {
-        return &gExtender->GetServer().GetEntityHelpers();
-    }
 
     EntityReplicationEventHooks* ServerState::GetReplicationEventHooks()
     {
@@ -242,7 +184,7 @@ namespace bg3se::esv
     }
 
     ExtensionState::ExtensionState()
-        : ExtensionStateBase(true)
+        : ExtensionStateBase(ContextType::Server)
     {}
 
     ExtensionState::~ExtensionState()
@@ -254,7 +196,7 @@ namespace bg3se::esv
         }
     }
 
-    lua::State * ExtensionState::GetLua()
+    lua::State * ExtensionState::GetLua() const
     {
         if (Lua) {
             return Lua.get();
@@ -263,7 +205,7 @@ namespace bg3se::esv
         }
     }
 
-    ModManager * ExtensionState::GetModManager()
+    ModManager * ExtensionState::GetModManager() const
     {
         auto server = GetEoCServer();
         if (server) {
@@ -273,7 +215,7 @@ namespace bg3se::esv
         }
     }
 
-    bg3se::LevelManager* ExtensionState::GetLevelManager()
+    bg3se::LevelManager* ExtensionState::GetLevelManager() const
     {
         return GetStaticSymbols().GetServerLevelManager();
     }
@@ -299,10 +241,12 @@ namespace bg3se::esv
     {
         EnteredCheck();
         if (Lua) {
+            gExtender->GetExternalAPI().OnLuaStateEvent(ContextType::Server, bg3api::APILuaStateEvent::Unloading, Lua->GetState());
             Lua->OnShutdown();
             Lua->Shutdown();
+            Lua.reset();
+            gExtender->GetExternalAPI().OnLuaStateEvent(ContextType::Server, bg3api::APILuaStateEvent::Unloaded, nullptr);
         }
-        Lua.reset();
     }
 
     void ExtensionState::InitializeLuaState()
@@ -311,7 +255,7 @@ namespace bg3se::esv
         context_ = nextContext_;
         EnteredCheck();
 
-        Lua = std::make_unique<lua::ServerState>(*this, nextGenerationId_++);
+        Lua = std::make_unique<lua::ServerState>(*this, gExtender->CreateGenerationId());
         Lua->Initialize();
         Lua->StoryFunctionMappingsUpdated();
     }
@@ -320,7 +264,6 @@ namespace bg3se::esv
     {
         ExtensionStateBase::BootstrapLua();
 
-        LuaServerPin lua(*this);
         auto gameState = GetStaticSymbols().GetServerState();
         if (gameState
             && (*gameState == esv::GameState::LoadLevel
@@ -329,7 +272,8 @@ namespace bg3se::esv
                 || *gameState == esv::GameState::Sync
                 || *gameState == esv::GameState::Paused
                 || *gameState == esv::GameState::Running)) {
-            lua->OnModuleResume();
+            lua::EmptyEventParams evt;
+            ThrowEvent<ModuleResumeEvent>(evt);
         }
     }
 

@@ -1,9 +1,6 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
 <Project ToolsVersion="Current" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup>
-    <ClCompile Include="Lua\Shared\LuaStats.cpp">
-      <Filter>Lua\Shared</Filter>
-    </ClCompile>
     <ClCompile Include="Lua\Server\LuaServer.cpp">
       <Filter>Lua\Server</Filter>
     </ClCompile>
@@ -139,13 +136,18 @@
     <ClCompile Include="Extender\Shared\Hooks.cpp" />
     <ClCompile Include="Lua\LuaSerializers.cpp" />
     <ClCompile Include="Extender\Shared\ExtenderProtocol.pb.cc" />
+    <ClCompile Include="..\External\FastLZ\fastlz.c">
+      <Filter>External</Filter>
+    </ClCompile>
+    <ClCompile Include="..\External\lz4\lib\lz4.c">
+      <Filter>External</Filter>
+    </ClCompile>
     <ClCompile Include="Extender\Shared\ExtenderNet.cpp" />
-    <ClCompile Include="Extender\Client\ClientNetworking.cpp" />
-    <ClCompile Include="Extender\Server\ServerNetworking.cpp" />
     <ClCompile Include="Extender\Client\IMGUI\IMGUI.cpp" />
     <ClCompile Include="Extender\Client\SDL.cpp" />
     <ClCompile Include="GameDefinitions\GameDefinitionHelpers.cpp" />
     <ClCompile Include="Extender\Client\VisualHelpers.cpp" />
+    <ClCompile Include="Lua\Shared\Proxies\LuaEventRegistrations.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="resource.h" />
@@ -541,6 +543,14 @@
     <ClInclude Include="GameDefinitions\Camera.h" />
     <ClInclude Include="GameDefinitions\Components\Hotbar.h" />
     <ClInclude Include="GameDefinitions\Stats\Cache.h" />
+    <ClInclude Include="GameDefinitions\RenderFramework.h" />
+    <ClInclude Include="Lua\Shared\Proxies\LuaEventTypes.h" />
+    <ClInclude Include="Lua\Shared\SharedEvents.h" />
+    <ClInclude Include="Extender\Client\IMGUI\IMGUIShared.h" />
+    <ClInclude Include="Lua\Shared\Proxies\LuaCppPropertyMapManager.h" />
+    <ClInclude Include="Lua\Libs\StaticData.h" />
+    <ClInclude Include="Extender\Shared\APIExports.h" />
+    <ClInclude Include="Extender\Shared\API.h" />
   </ItemGroup>
   <ItemGroup>
     <ResourceCompile Include="BG3Extender.rc" />
@@ -574,9 +584,6 @@
     <None Include="GameDefinitions\PropertyMaps\Stats.inl">
       <Filter>GameDefinitions\PropertyMaps</Filter>
     </None>
-    <None Include="Lua\LevelIteratorFunctions.inl">
-      <Filter>Lua\Shared</Filter>
-    </None>
     <None Include="GameDefinitions\PropertyMaps\ServerObjects.inl">
       <Filter>GameDefinitions\PropertyMaps</Filter>
     </None>
@@ -609,9 +616,6 @@
     </None>
     <None Include="Extender\Shared\ThreadedExtenderState.inl">
       <Filter>Extender\Shared</Filter>
-    </None>
-    <None Include="GameDefinitions\PropertyMaps\Events.inl">
-      <Filter>GameDefinitions\PropertyMaps</Filter>
     </None>
     <None Include="Lua\Shared\Proxies\LuaArrayProxy.inl">
       <Filter>Lua\Shared\Proxies</Filter>
@@ -714,6 +718,15 @@
     <None Include="Extender\Shared\VirtualTextureMerge.inl">
       <Filter>Extender\Shared</Filter>
     </None>
+    <None Include="Extender\Shared\VTMipGenerator.inl">
+      <Filter>Extender\Shared</Filter>
+    </None>
+    <None Include="Extender\Shared\VTTileDecode.inl">
+      <Filter>Extender\Shared</Filter>
+    </None>
+    <None Include="Extender\Shared\VTTileEncode.inl">
+      <Filter>Extender\Shared</Filter>
+    </None>
     <None Include="Lua\Libs\ClientTemplate.inl">
       <Filter>Lua\Libs</Filter>
     </None>
@@ -745,13 +758,13 @@
     <None Include="GameDefinitions\PropertyMaps\IMGUI.inl" />
     <None Include="Lua\Shared\Proxies\LuaImguiProxy.inl" />
     <None Include="Extender\Client\IMGUI\DX11.inl" />
+    <None Include="Extender\Client\IMGUI\TextureMirror.inl" />
     <None Include="Lua\Libs\ClientInput.inl" />
     <None Include="Lua\Libs\Timer.inl" />
     <None Include="GameDefinitions\Enumerations\IMGUI.inl" />
     <None Include="GameDefinitions\Enumerations\Stats.inl" />
     <None Include="GameDefinitions\Enumerations\Engine.inl" />
     <None Include="GameDefinitions\Enumerations\ECS.inl" />
-    <None Include="GameDefinitions\Enumerations\NetMessage.inl" />
     <None Include="Lua\Osiris\FunctionProxy.inl" />
     <None Include="Lua\Osiris\CallbackManager.inl" />
     <None Include="Lua\Osiris\NameCache.inl" />
@@ -823,6 +836,32 @@
     <None Include="GameDefinitions\Stats\StatsObject.inl">
       <Filter>GameDefinitions\Stats</Filter>
     </None>
+    <None Include="GameDefinitions\Events.inl">
+      <Filter>GameDefinitions</Filter>
+    </None>
+    <None Include="GameDefinitions\AllEnumerations.inl">
+      <Filter>GameDefinitions</Filter>
+    </None>
+    <None Include="GameDefinitions\AllEvents.inl">
+      <Filter>GameDefinitions</Filter>
+    </None>
+    <None Include="GameDefinitions\AllExternalEnumerations.inl">
+      <Filter>GameDefinitions</Filter>
+    </None>
+    <None Include="make_events.py" />
+    <None Include="make_enumerations.py" />
+    <None Include="make_property_map.py" />
+    <None Include="Lua\Libs\Internal.inl">
+      <Filter>Lua\Libs</Filter>
+    </None>
+    <None Include="Extender\Server\ServerNetworking.inl" />
+    <None Include="Extender\Client\ClientNetworking.inl" />
+    <None Include="GameDefinitions\Stats\StatsLua.inl">
+      <Filter>GameDefinitions\Stats</Filter>
+    </None>
+    <None Include="Extender\Shared\API.inl">
+      <Filter>Extender\Shared</Filter>
+    </None>
   </ItemGroup>
   <ItemGroup>
     <Filter Include="GameDefinitions">
@@ -893,6 +932,9 @@
     </Filter>
     <Filter Include="Lua\Libs">
       <UniqueIdentifier>{df29b9d6-11ba-4176-bca4-e4f140b52584}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="External">
+      <UniqueIdentifier>{3b7e2f4a-9c1d-4e85-a6f0-2d8b5c7e9a13}</UniqueIdentifier>
     </Filter>
   </ItemGroup>
   <ItemGroup>

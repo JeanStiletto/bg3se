@@ -1,58 +1,46 @@
 #include <GameDefinitions/Resources.h>
 #include <GameDefinitions/GuidResources.h>
+#include <Lua/Libs/StaticData.h>
+#include <GameDefinitions/Dialog.h>
+
+BEGIN_NS(lua::utils)
+dlg::DialogManager* GetDialogManager(lua_State* L);
+END_NS()
 
 BEGIN_NS(lua::res)
 
 using namespace bg3se::resource;
 
-class GuidResourceBankHelperBase
+bool NullGuidResourceBankHelper::Push(lua_State* L, Guid resourceGuid)
 {
-public:
-    virtual bool Push(lua_State* L, Guid resourceGuid) = 0;
-    virtual bool Create(lua_State* L, std::optional<Guid> resourceGuid, bool allowUnsafeExpansion) = 0;
-    virtual Array<Guid> GetAll() = 0;
-    virtual HashMap<Guid, Array<Guid>>* GetSources() = 0;
-    virtual Array<Guid>* GetByModId(Guid modGuid) = 0;
-    virtual GuidResourceBankBase* GetBank() const = 0;
-};
-
-class NullGuidResourceBankHelper : public GuidResourceBankHelperBase
+    return false;
+}
+    
+bool NullGuidResourceBankHelper::Create(lua_State* L, std::optional<Guid> resourceGuid, bool allowUnsafeExpansion)
 {
-public:
-    bool Push(lua_State* L, Guid resourceGuid) override
-    {
-        return false;
-    }
+    return false;
+}
+
+Array<Guid> NullGuidResourceBankHelper::GetAll()
+{
+    return {};
+}
+
+HashMap<Guid, Array<Guid>>* NullGuidResourceBankHelper::GetSources()
+{
+    return &dummySources_;
+}
+
+Array<Guid>* NullGuidResourceBankHelper::GetByModId(Guid modGuid)
+{
+    return &dummyResources_;
+}
     
-    bool Create(lua_State* L, std::optional<Guid> resourceGuid, bool allowUnsafeExpansion) override
-    {
-        return false;
-    }
+GuidResourceBankBase* NullGuidResourceBankHelper::GetBank() const
+{
+    return nullptr;
+}
 
-    Array<Guid> GetAll() override
-    {
-        return {};
-    }
-
-    HashMap<Guid, Array<Guid>>* GetSources() override
-    {
-        return &dummySources_;
-    }
-
-    Array<Guid>* GetByModId(Guid modGuid) override
-    {
-        return &dummyResources_;
-    }
-    
-    GuidResourceBankBase* GetBank() const override
-    {
-        return nullptr;
-    }
-
-private:
-    HashMap<Guid, Array<Guid>> dummySources_;
-    Array<Guid> dummyResources_;
-};
 
 template <class T>
 class GuidResourceBankHelper : public GuidResourceBankHelperBase
@@ -157,53 +145,42 @@ private:
 
 #define FOR_RESOURCE_TYPE(ty) case resource::ty::ResourceManagerType: return MakeHelper<resource::ty>(type);
 
-class GuidResourceHelpers
+template <class T>
+GuidResourceBankHelperBase* GuidResourceHelpers::MakeHelper(ExtResourceManagerType type)
 {
-public:
-    template <class T>
-    GuidResourceBankHelperBase* MakeHelper(ExtResourceManagerType type)
-    {
-        auto& helpers = gExtender->GetServer().GetEntityHelpers();
-        auto bank = helpers.GetResourceManager<T>();
-        if (!bank) {
-            LuaError("Guid resource manager not available for resource type: " << type);
-            return  &nullHelper_;
-        }
-
-        helpers_[(unsigned)type] = std::make_unique<GuidResourceBankHelper<T>>(*bank);
-        return helpers_[(unsigned)type].get();
+    auto& ecs = state_.GetEntitySystemHelpers();
+    auto bank = ecs.GetResourceManager<T>();
+    if (!bank) {
+        LuaError("Guid resource manager not available for resource type: " << type);
+        return  &nullHelper_;
     }
 
-    GuidResourceBankHelperBase* Get(ExtResourceManagerType type)
-    {
-        auto helper = helpers_[(unsigned)type].get();
-        if (helper) {
-            return helper;
-        }
+    helpers_[(unsigned)type] = std::make_unique<GuidResourceBankHelper<T>>(*bank);
+    return helpers_[(unsigned)type].get();
+}
 
-        auto& helpers = gExtender->GetServer().GetEntityHelpers();
-        switch (type) {
-            FOR_EACH_GUID_RESOURCE_TYPE()
-
-        default:
-            LuaError("Guid resource type not supported: " << type);
-            return &nullHelper_;
-        }
+GuidResourceBankHelperBase* GuidResourceHelpers::Get(ExtResourceManagerType type)
+{
+    auto helper = helpers_[(unsigned)type].get();
+    if (helper) {
+        return helper;
     }
 
-private:
-    std::array<std::unique_ptr<GuidResourceBankHelperBase>, (unsigned)ExtResourceManagerType::Max + 1> helpers_;
-    NullGuidResourceBankHelper nullHelper_;
-};
+    switch (type) {
+        FOR_EACH_GUID_RESOURCE_TYPE()
+
+    default:
+        LuaError("Guid resource type not supported: " << type);
+        return &nullHelper_;
+    }
+}
 
 #undef FOR_RESOURCE_TYPE
-
-GuidResourceHelpers gGuidResourceHelpers;
 
 
 UserReturn GetGuidResource(lua_State* L, Guid resourceGuid, ExtResourceManagerType type)
 {
-    if (!gGuidResourceHelpers.Get(type)->Push(L, resourceGuid)) {
+    if (!State::FromLua(L)->GetGuidResourceHelpers().Get(type)->Push(L, resourceGuid)) {
         push(L, nullptr);
     }
 
@@ -213,60 +190,53 @@ UserReturn GetGuidResource(lua_State* L, Guid resourceGuid, ExtResourceManagerTy
 Array<Guid> GetAllGuidResources(lua_State* L, ExtResourceManagerType type)
 {
     OPTICK_EVENT();
-    return gGuidResourceHelpers.Get(type)->GetAll();
+    return State::FromLua(L)->GetGuidResourceHelpers().Get(type)->GetAll();
 }
 
 HashMap<Guid, Array<Guid>>* GetGuidResourceSources(lua_State* L, ExtResourceManagerType type)
 {
-    return gGuidResourceHelpers.Get(type)->GetSources();
+    return State::FromLua(L)->GetGuidResourceHelpers().Get(type)->GetSources();
 }
 
 Array<Guid>* GetGuidResourcesByModId(lua_State* L, ExtResourceManagerType type, Guid modGuid)
 {
-    return gGuidResourceHelpers.Get(type)->GetByModId(modGuid);
+    return State::FromLua(L)->GetGuidResourceHelpers().Get(type)->GetByModId(modGuid);
 }
 
-void ClearResourceBank(ExtResourceManagerType type)
+void ClearResourceBank(lua_State* L, ExtResourceManagerType type)
 {
-    gGuidResourceHelpers.Get(type)->GetBank()->ClearInternal();
+    auto bank = State::FromLua(L)->GetGuidResourceHelpers().Get(type)->GetBank();
+    if (bank) {
+        bank->ClearInternal();
+    }
 }
 
-void SyncResourceBank(ExtResourceManagerType type)
+void SyncResourceBank(lua_State* L, ExtResourceManagerType type)
 {
-    gGuidResourceHelpers.Get(type)->GetBank()->PostLoad();
+    auto bank = State::FromLua(L)->GetGuidResourceHelpers().Get(type)->GetBank();
+    if (bank) {
+        bank->PostLoad();
+    }
 }
 
 UserReturn CreateGuidResource(lua_State* L, ExtResourceManagerType type, std::optional<Guid> resourceGuid)
 {
-    if (!gGuidResourceHelpers.Get(type)->Create(L, resourceGuid, true)) {
+    if (!State::FromLua(L)->GetGuidResourceHelpers().Get(type)->Create(L, resourceGuid, true)) {
         push(L, nullptr);
     }
 
     return 1;
 }
 
-#define FOR_RESOURCE_TYPE(ty)                                                            		  \
-    case ResourceBankType::ty: MakeObjectRef(L, static_cast<ty##Resource*>(resource)); break;
-
-UserReturn GetResource(lua_State* L, FixedString const& resourceGuid, ResourceBankType type)
+Resource* GetResource(lua_State* L, FixedString const& resourceGuid, ResourceBankType type)
 {
     auto bank = GetStaticSymbols().GetCurrentResourceBank();
     if (!bank) {
         LuaError("Resource manager not available");
-        push(L, nullptr);
-        return 1;
+        return nullptr;
     }
 
-    auto resource = bank->GetResource(type, resourceGuid);
-    if (resource != nullptr) {
-        switch (type)
-        {
-            FOR_EACH_NONGUID_RESOURCE_TYPE()
-        }
-    } else {
-        push(L, nullptr);
-    }
-    return 1;
+    return bank->GetResource(type, resourceGuid);
 }
 
 
@@ -285,6 +255,76 @@ Array<FixedString> GetAllResources(ResourceBankType type)
     }
 
     return ids;
+}
+
+
+Array<FixedString> GetPackages()
+{
+    OPTICK_EVENT();
+    auto bank = GetStaticSymbols().GetCurrentResourceBank();
+    if (!bank) {
+        LuaError("Resource manager not available");
+        return {};
+    }
+
+    Array<FixedString> ids;
+    for (auto const& package : bank->Packages) {
+        ids.push_back(package.Key);
+    }
+
+    return ids;
+}
+
+
+Array<FixedString> GetPackageResources(FixedString const& packageName, std::optional<ResourceBankType> type)
+{
+    OPTICK_EVENT();
+    auto bank = GetStaticSymbols().GetCurrentResourceBank();
+    if (!bank) {
+        LuaError("Resource manager not available");
+        return {};
+    }
+
+    auto package = bank->Packages.try_get(packageName);
+    if (!package) {
+        return {};
+    }
+
+    Array<FixedString> ids;
+    for (auto const& resource : (*package)->Resources) {
+        if (!type || *type == (ResourceBankType)resource.Value->GetType()) {
+            ids.push_back(resource.Key);
+        }
+    }
+
+    return ids;
+}
+
+
+Resource* GetPackageResource(FixedString const& packageName, FixedString const& resourceId, std::optional<ResourceBankType> type)
+{
+    OPTICK_EVENT();
+    auto bank = GetStaticSymbols().GetCurrentResourceBank();
+    if (!bank) {
+        LuaError("Resource manager not available");
+        return nullptr;
+    }
+
+    auto package = bank->Packages.try_get(packageName);
+    if (!package) {
+        return nullptr;
+    }
+
+    auto resource = (*package)->Resources.try_get(resourceId);
+    if (resource) {
+        if (type && type != (ResourceBankType)(*resource)->GetType()) {
+            return nullptr;
+        }
+
+        return *resource;
+    } else {
+        return nullptr;
+    }
 }
 
 TextureAtlasMap* GetTextureAtlasManager()
@@ -312,6 +352,109 @@ UVValues* GetIconUVs(FixedString icon)
     return nullptr;
 }
 
+// Dialogues loaded with LoadResource: the state holds one reference on each until ReleaseResource,
+// or until it shuts down. They are kept by the UUID of the cached dialogue rather than by pointer,
+// as the game may free its cache (e.g. on a level change).
+dlg::Dialog* FindCachedDialog(dlg::DialogManager* manager, FixedString const& uuid)
+{
+    for (auto dialog : manager->CachedDialogs) {
+        if (dialog->UUID == uuid) return dialog;
+    }
+
+    return nullptr;
+}
+
+// Releases a reference the way the game does: once the dialogue is no longer used, the time it was
+// released at starts the delay after which the dialogue manager unloads it.
+bool ReleaseDialog(lua_State* L, dlg::DialogManager* manager, FixedString const& uuid)
+{
+    auto dialog = manager ? FindCachedDialog(manager, uuid) : nullptr;
+    if (dialog == nullptr || dialog->RefCount <= 0) return false;
+
+    if (--dialog->RefCount == 0) {
+        dialog->UnloadedTimeStamp = State::FromLua(L)->GetExtensionState().Time().Time;
+    }
+
+    return true;
+}
+
+void ReleaseHeldDialogs(lua_State* L)
+{
+    auto& held = State::FromLua(L)->GetHeldDialogs();
+    if (held.empty()) return;
+
+    auto manager = utils::GetDialogManager(L);
+    for (auto const& dialog : held) {
+        ReleaseDialog(L, manager, dialog.Value());
+    }
+
+    held.clear();
+}
+
+/// <summary>
+/// Loads a resource the game only loads when it needs it, and holds a reference on it until
+/// `ReleaseResource`, or until the Lua state is reset. Only dialogues (`Dialog`) are supported:
+/// they are loaded into the dialogue manager of the current context (see
+/// `Ext.Utils.GetDialogManager`) the way the game does before playing them; the client only loads
+/// the ones it plays.
+/// </summary>
+dlg::Dialog* LoadResource(lua_State* L, FixedString const& resourceGuid, ResourceBankType type)
+{
+    if (type != ResourceBankType::Dialog) {
+        luaL_error(L, "LoadResource only supports Dialog resources");
+    }
+
+    auto load = GetStaticSymbols().dlg__DialogManager__PerformDialogLoad;
+    if (load == nullptr) {
+        LuaError("dlg::DialogManager::PerformDialogLoad not mapped");
+        return nullptr;
+    }
+
+    auto manager = utils::GetDialogManager(L);
+    auto bank = GetStaticSymbols().GetCurrentResourceBank();
+    if (manager == nullptr || bank == nullptr) {
+        LuaError("Dialogue manager or resource bank not available");
+        return nullptr;
+    }
+
+    auto& held = State::FromLua(L)->GetHeldDialogs();
+    auto uuid = held.try_get(resourceGuid);
+    if (uuid != nullptr) {
+        auto dialog = FindCachedDialog(manager, *uuid);
+        if (dialog != nullptr) return dialog;
+        held.remove(resourceGuid);
+    }
+
+    auto resource = static_cast<resource::DialogResource const*>(bank->GetResource(ResourceBankType::Dialog, resourceGuid));
+    if (resource == nullptr) return nullptr;
+
+    auto dialog = load(manager, resource, nullptr, nullptr);
+    if (dialog != nullptr) {
+        held.set(resourceGuid, dialog->UUID);
+    }
+
+    return dialog;
+}
+
+/// <summary>
+/// Releases the reference `LoadResource` holds on a resource, if it still holds it.
+/// Returns whether it did.
+/// </summary>
+bool ReleaseResource(lua_State* L, FixedString const& resourceGuid, ResourceBankType type)
+{
+    if (type != ResourceBankType::Dialog) {
+        luaL_error(L, "ReleaseResource only supports Dialog resources");
+    }
+
+    auto& held = State::FromLua(L)->GetHeldDialogs();
+    auto uuid = held.try_get(resourceGuid);
+    if (uuid == nullptr) return false;
+
+    auto dialogUuid = *uuid;
+    held.remove(resourceGuid);
+    return ReleaseDialog(L, utils::GetDialogManager(L), dialogUuid);
+}
+
 void RegisterStaticDataLib()
 {
     DECLARE_MODULE(StaticData, Both)
@@ -326,12 +469,17 @@ void RegisterStaticDataLib()
     MODULE_NAMED_FUNCTION("GetIconUVs", GetIconUVs)
     MODULE_NAMED_FUNCTION("ClearResourceBank", ClearResourceBank)
     MODULE_NAMED_FUNCTION("SyncResourceBank", SyncResourceBank)
+    MODULE_NAMED_FUNCTION("LoadResource", LoadResource)
+    MODULE_NAMED_FUNCTION("ReleaseResource", ReleaseResource)
     END_MODULE()
 
     DECLARE_MODULE(Resource, Both)
     BEGIN_MODULE()
     MODULE_NAMED_FUNCTION("Get", GetResource)
     MODULE_NAMED_FUNCTION("GetAll", GetAllResources)
+    MODULE_NAMED_FUNCTION("GetPackages", GetPackages)
+    MODULE_NAMED_FUNCTION("GetPackageResources", GetPackageResources)
+    MODULE_NAMED_FUNCTION("GetPackageResource", GetPackageResource)
     END_MODULE()
 }
 

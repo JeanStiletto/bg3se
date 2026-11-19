@@ -1,10 +1,16 @@
 #include <Lua/Libs/Net.h>
+#include <Extender/Shared/ExtenderNet.h>
+
+#pragma warning(push)
+#pragma warning(disable:4267)
+#include <Extender/Shared/ExtenderProtocol.pb.h>
+#pragma warning(pop)
 
 /// <lua_module>Net</lua_module>
 BEGIN_NS(lua::net)
 
-NetworkRequestSystem::NetworkRequestSystem()
-    : eventQueue_("Network event")
+NetworkRequestSystem::NetworkRequestSystem(State& state)
+    : eventQueue_(state, "Network event")
 {}
 
 RequestId NetworkRequestSystem::CreateRequest(LuaDelegate<void(STDString, bool)>&& callback)
@@ -34,6 +40,11 @@ void NetworkRequestSystem::Update()
 bg3se::net::ExtenderMessage* BuildMessage(lua_State* L, UserId userId, StringView channel, StringView payload, std::optional<Guid> moduleGuid,
     std::optional<FunctionRef> requestHandler, std::optional<RequestId> replyId, bool binary)
 {
+    if (payload.size() >= bg3se::net::ExtenderMessage::MaxPayloadLength) {
+        OsiError("Channel " << channel << ": Tried to write net message of size " << payload.size() << ", max size is " << bg3se::net::ExtenderMessage::MaxPayloadLength);
+        return nullptr;
+    }
+
     bg3se::net::BaseNetworkManager* networkMgr;
     se_assert(GetCurrentContextType() != ContextType::None);
     if (GetCurrentContextType() == ContextType::Server) {
@@ -45,11 +56,11 @@ bg3se::net::ExtenderMessage* BuildMessage(lua_State* L, UserId userId, StringVie
         return nullptr;
     }
 
-    auto msg = networkMgr->GetFreeMessage(ReservedUserId);
+    auto msg = networkMgr->GetFreeMessage(userId);
     if (msg != nullptr) {
         auto postMsg = msg->GetMessage().mutable_post_lua();
-        postMsg->set_channel_name(channel.data());
-        postMsg->set_payload(payload.data(), payload.size());
+        postMsg->set_channel_name(channel);
+        postMsg->set_payload(payload);
         if (moduleGuid) {
             postMsg->set_module(moduleGuid->ToString().c_str());
         }
@@ -70,9 +81,14 @@ bg3se::net::ExtenderMessage* BuildMessage(lua_State* L, UserId userId, StringVie
     return msg;
 }
 
-void BuildMessage(lua_State* L, bg3se::net::LocalMessage& msg, UserId userId, StringView channel, StringView payload,
+bool BuildMessage(lua_State* L, bg3se::net::LocalMessage& msg, UserId userId, StringView channel, StringView payload,
     std::optional<Guid> moduleGuid, std::optional<FunctionRef> requestHandler, std::optional<RequestId> replyId, bool binary)
 {
+    if (payload.size() >= bg3se::net::ExtenderMessage::MaxPayloadLength) {
+        OsiError("Channel " << channel << ": Tried to write net message of size " << payload.size() << ", max size is " << bg3se::net::ExtenderMessage::MaxPayloadLength);
+        return false;
+    }
+
     msg.Channel = channel;
     msg.Payload = payload;
     if (moduleGuid) {
@@ -87,6 +103,7 @@ void BuildMessage(lua_State* L, bg3se::net::LocalMessage& msg, UserId userId, St
     }
     msg.User = userId;
     msg.Binary = binary;
+    return true;
 }
 
 END_NS()

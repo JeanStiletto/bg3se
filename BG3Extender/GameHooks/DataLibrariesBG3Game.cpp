@@ -131,6 +131,7 @@ namespace bg3se
         SYM_OFF(ls__ThreadRegistry__RequestThreadIndex);
         SYM_OFF(ls__FileReader__ctor);
         SYM_OFF(ls__FileReader__dtor);
+        SYM_OFF(ls__FileSystem__CollectFilesWithGlob);
         SYM_OFF(ls__PathRoots);
         SYM_OFF(App__Ctor);
         SYM_OFF(App__UpdatePaths);
@@ -140,6 +141,7 @@ namespace bg3se
         SYM_OFF(ecl__EoCClient__HandleError);
         SYM_OFF(ecl__gCursorControl);
         SYM_OFF(ls__gDragDropManager);
+        SYM_OFF(dlg__DialogManager__PerformDialogLoad);
         SYM_OFF(ls__gTranslatedStringRepository);
         SYM_OFF(ls__gTranslatedStringKeyManager);
 
@@ -229,6 +231,7 @@ namespace bg3se
         SYM_OFF(Noesis__MouseEventArgs__Ctor);
 
         SYM_OFF(ui__DataContextProvider__ExecuteCommandQueues);
+        SYM_OFF(ui__deferred__PredicatesManager__UpdateFromUI);
 
         SYM_OFF(AppInstance);
 

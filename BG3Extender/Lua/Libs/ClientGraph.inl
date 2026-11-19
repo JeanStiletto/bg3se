@@ -251,7 +251,41 @@ bool ClickControl(lua_State* L, Noesis::FrameworkElement* control)
     };
     dispatch(downEvent, Noesis::MouseButtonState_Pressed);
     // A down handler can close or disable its own UI.
-    if (!control->mView || !Enabled(L, control)) return false;
+    if (!control->mView || !Enabled(L, control)) return true; // the down handler already ran
+    dispatch(upEvent, Noesis::MouseButtonState_Released);
+    return true;
+}
+
+// ActiveRoll's boost modifier Grids use MouseDown. Dispatch that authored event
+// with real button args; buttons (including the flyout) use Activate instead.
+// Keep it distinct from OnClick and MouseLeftButtonDown to avoid double actions.
+bool PressControl(lua_State* L, Noesis::FrameworkElement* control)
+{
+    RequireUI(L);
+    if (!IsAvailable() || !control->mView || !Enabled(L, control)) return false;
+    if (IsA(control, "ButtonBase")) return false;
+    auto const& cls = Noesis::gClassCache.GetClass(control->GetClassType());
+    auto down = cls.Names.try_get(FixedString("MouseDown"));
+    auto up = cls.Names.try_get(FixedString("MouseUp"));
+    if (!down || !down->Event || !up || !up->Event) return false;
+    auto downEvent = down->Event;
+    auto upEvent = up->Event;
+    Noesis::Ptr<Noesis::FrameworkElement> keepControl(control);
+    using Construct = Noesis::MouseEventArgs*(Noesis::MouseEventArgs*, Noesis::BaseComponent*, Noesis::RoutedEvent const*);
+    using Raise = void(Noesis::UIElement*, Noesis::RoutedEventArgs const&);
+    auto const& s = GetStaticSymbols();
+    auto dispatch = [&](Noesis::RoutedEvent const* event, Noesis::MouseButtonState state) {
+        alignas(Noesis::MouseButtonEventArgs) uint8_t storage[sizeof(Noesis::MouseButtonEventArgs)]{};
+        auto args = reinterpret_cast<Noesis::MouseButtonEventArgs*>(storage);
+        reinterpret_cast<Construct*>(s.Noesis__MouseEventArgs__Ctor)(args, control, event);
+        args->changedButton = Noesis::MouseButton_Left;
+        args->buttonState = state;
+        args->clickCount = 1;
+        args->leftButton = state;
+        reinterpret_cast<Raise*>(s.Noesis__UIElement__RaiseEvent)(control, *args);
+    };
+    dispatch(downEvent, Noesis::MouseButtonState_Pressed);
+    if (!control->mView || !Enabled(L, control)) return true; // the press already ran
     dispatch(upEvent, Noesis::MouseButtonState_Released);
     return true;
 }
@@ -380,6 +414,7 @@ void RegisterGraphLib()
     MODULE_FUNCTION(Children)
     MODULE_FUNCTION(Activate)
     MODULE_FUNCTION(ClickControl)
+    MODULE_FUNCTION(PressControl)
     MODULE_FUNCTION(SetControlValue)
     MODULE_FUNCTION(ScrollItemIntoView)
     MODULE_FUNCTION(FocusControl)

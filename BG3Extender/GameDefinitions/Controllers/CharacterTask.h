@@ -89,9 +89,10 @@ struct CharacterTask : public ProtectedGameObject<CharacterTask>
 	virtual TextLine GetDescriptionFormatted() = 0;
 	virtual std::optional<Array<AiTilePos>> GetPreviewTiles() = 0;
 	virtual EntityHandle& GetUsedGameObject(EntityHandle& eh) = 0;
+	// Patch 8 places AP description before IsReady (slots 34 and 35).
+	virtual void GetAPDescription(TaskInfo& desc) = 0;
 	virtual bool IsReady() = 0;
 	virtual EntityHandle& GetUsedGameObject2(EntityHandle& eh) = 0;
-	virtual void GetAPDescription(TaskInfo& desc) = 0;
 
 	TaskInfo TaskInfo;
 	Character* Character;

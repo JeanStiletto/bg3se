@@ -78,10 +78,15 @@ struct BaseController : public ProtectedGameObject<BaseController>
 	virtual int GetPriority() = 0;
 	virtual int GetTypeId() = 0;
 	virtual void Update(GameTime const&) = 0;
+	// Patch 8 client vtable: a reserved slot before Pause and a task-reset
+	// callback after ResetState. Omitting these makes InputController's
+	// OnInputEvent call ResetState instead (slot 9 rather than slot 11).
+	virtual void ReservedAfterUpdate() = 0;
 	virtual bool Pause() = 0;
 	virtual void Resume() = 0;
 	virtual void Reset() = 0;
 	virtual void ResetState(bool forceSync) = 0;
+	virtual void ReservedAfterResetState() = 0;
 
 	ecs::EntityRef Owner;
 };

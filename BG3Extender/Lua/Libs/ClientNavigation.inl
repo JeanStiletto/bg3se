@@ -122,10 +122,25 @@ std::tuple<bool,STDString> ActAt(lua_State* L,EntityHandle actor,glm::vec3 point
     picking->TargetOverride=point; picking->Selection.reset();
     if(!moveOnly && target) {
         if(!helpers->GetRawComponent(*target,ExtComponentType::Transform)) return refused("target has no transform");
-        auto& hit=picking->Inner.Inner[0]; hit.GameObject=*target;
-        hit.CharacterPosition=hit.ItemPosition=hit.DeadCharacterPosition=point;
-        if(helpers->GetComponent<ecl::Character>(*target)) hit.Character=*target; else hit.Item=*target;
-        picking->Inner.PlaceableObject=picking->Inner.PlaceableEntity=*target;
+        // Mirror a live pointer hover on the same target. Both hit slots carry
+        // the same hit, and Flags names the hit kind. Observed on the Nautiloid:
+        // item = 1 with Item, Tooltip and PlaceableEntity; corpse = 2 with only
+        // DeadCharacter. In the executable, ItemUse's GetPriority requires
+        // Inner[0].Item == Inner[0].Tooltip, and Dialog's GetPriority takes its
+        // target from Inner[0].Tooltip alone, so living characters carry it too.
+        // Their hit-kind value has not been observed and stays zero.
+        PlayerPickingHelperInner2 hit{};
+        hit.GameObject=*target;
+        if(!helpers->GetComponent<ecl::Character>(*target)) {
+            hit.Item=hit.Tooltip=*target; hit.ItemPosition=hit.TooltipPosition=point; hit.Flags=1;
+            picking->Inner.PlaceableEntity=*target;
+        } else if(helpers->GetRawComponent(*target,ExtComponentType::Death)) {
+            hit.DeadCharacter=*target; hit.DeadCharacterPosition=point; hit.Flags=2;
+        } else {
+            hit.Character=hit.Tooltip=*target; hit.CharacterPosition=hit.TooltipPosition=point;
+            picking->Inner.PlaceableObject=picking->Inner.PlaceableEntity=*target;
+        }
+        picking->Inner.Inner[0]=picking->Inner.Inner[1]=hit;
     }
     CharacterTask* chosen{};
     int priority=-1;

@@ -75,9 +75,10 @@ template<class T> static T ReadAt(void const* base,size_t offset) {
 // The client's explored-area grid (fog of war, "shroud"), as the minimap shows it.
 // Reversed on bg3_dx11 v4.76.31.656 from the NETMSG_SHROUD_UPDATE handler:
 // CurrentLevel+0xB8 -> +0x48 -> HashMap<int32,Grid*>* at +0x10, key -1. Grid: +0x0C
-// float cells per metre, +0x10 cells, +0x18 byte size, +0x20/+0x24 width/height,
-// +0x28..+0x34 min X/Z and max X/Z (int metres), +0x38 bytes per cell. Column is
-// (x-minX)*scale, row is (maxZ-z)*scale. 0 is shrouded, 255 explored.
+// float cells per AI tile, +0x10 cells, +0x18 byte size, +0x20/+0x24 width/height,
+// +0x28..+0x34 min X/Z and max X/Z (int AI tiles of 0.5 m), +0x38 bytes per cell.
+// Column is (2x-minX)*scale, row is (2z-minZ)*scale (server reveal FUN_1441f55a0
+// takes floor(2x), floor(2z) via FUN_140e4fe00). 0 is shrouded, 255 explored.
 UserReturn GetShroud(lua_State* L) {
     graph::RequireUpdate(L);
     auto manager=GetStaticSymbols().GetClientLevelManager();
@@ -254,7 +255,22 @@ std::tuple<bool,STDString> ActAt(lua_State* L,EntityHandle actor,glm::vec3 point
         case CharacterTaskType::Loot: give(static_cast<CharacterTask_Loot*>(running)->Target,"loot"); break;
         case CharacterTaskType::ItemUse: give(static_cast<CharacterTask_Item_Use*>(running)->Item,"use"); break;
         case CharacterTaskType::PickUp: give(static_cast<CharacterTask_PickUp*>(running)->Item,"pickup"); break;
-        case CharacterTaskType::Dialog: give(static_cast<CharacterTask_Dialog*>(running)->Target,"dialog"); break;
+        case CharacterTaskType::Dialog: {
+            // Live 2026-11-20 (Mirnat, Nautiloid): the dialog task installed with Target set
+            // yet never moved or spoke. Its GetPriority fills Target (+0x258) from the hover,
+            // but Update requests the dialog with Target2 (+0x250), which only the task's own
+            // click handler (vtable slot 17, FUN_141fe6b50) sets, together with Ready (+0xE9),
+            // after the same validation. Installing the task skips that click, so do its two
+            // writes here for the target GetPriority just accepted.
+            static_assert(offsetof(CharacterTask_Dialog,Target2)==0x250,"Dialog Target2 offset");
+            static_assert(offsetof(CharacterTask_Dialog,Target)==0x258,"Dialog Target offset");
+            static_assert(offsetof(CharacterTask,Ready)==0xE9,"CharacterTask Ready offset");
+            auto dialog=static_cast<CharacterTask_Dialog*>(running);
+            give(dialog->Target,"dialog");
+            give(dialog->Target2,"dialog-confirmed");
+            dialog->Ready=true;
+            break;
+        }
         default: break;
         }
     }

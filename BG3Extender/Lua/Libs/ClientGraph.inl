@@ -290,6 +290,41 @@ bool PressControl(lua_State* L, Noesis::FrameworkElement* control)
     return true;
 }
 
+// The keyboard equivalent of a right click: raise the ContextMenuOpening routed
+// event that Noesis' Mouse::OpenContextMenu raises on right button up, so class
+// handlers and behaviors (Larian's ContextMenuFillBehavior) see the same event.
+// Returns handled and the element whose ContextMenu Noesis would open
+// (ContextMenuEventArgs::targetElement). Opening that menu is left to the caller,
+// which must check the result; this never moves or clicks the OS mouse.
+UserReturn OpenContextMenu(lua_State* L, Noesis::FrameworkElement* control)
+{
+    RequireUI(L);
+    auto fail = [&]() { lua::push(L, false); lua::push(L, nullptr); return 2; };
+    if (!IsAvailable() || !control->mView) return fail();
+    auto const& cls = Noesis::gClassCache.GetClass(control->GetClassType());
+    auto opening = cls.Names.try_get(FixedString("ContextMenuOpening"));
+    if (!opening || !opening->Event) return fail();
+    Noesis::Ptr<Noesis::FrameworkElement> keepControl(control);
+    using Raise = void(Noesis::UIElement*, Noesis::RoutedEventArgs const&);
+    // RoutedEventArgs and ContextMenuEventArgs have no virtual members; their SDK
+    // constructors only assign these fields (no Noesis library code is linked).
+    static_assert(!std::is_polymorphic_v<Noesis::ContextMenuEventArgs>);
+    static_assert(std::is_trivially_destructible_v<Noesis::ContextMenuEventArgs>);
+    alignas(Noesis::ContextMenuEventArgs) uint8_t storage[sizeof(Noesis::ContextMenuEventArgs)]{};
+    auto args = reinterpret_cast<Noesis::ContextMenuEventArgs*>(storage);
+    args->source = control;
+    args->routedEvent = opening->Event;
+    args->handled = false;
+    args->targetElement = nullptr;
+    args->cursorLeft = -1.0f;
+    args->cursorTop = -1.0f;
+    reinterpret_cast<Raise*>(GetStaticSymbols().Noesis__UIElement__RaiseEvent)(control, *args);
+    lua::push(L, args->handled);
+    if (args->targetElement) lua::MakeObjectRef(L, static_cast<Noesis::BaseObject*>(args->targetElement));
+    else lua::push(L, nullptr);
+    return 2;
+}
+
 bool ScrollItemIntoView(lua_State* L, Noesis::FrameworkElement* list, Noesis::BaseComponent* item)
 {
     RequireUI(L);
@@ -425,6 +460,7 @@ void RegisterGraphLib()
     MODULE_FUNCTION(Activate)
     MODULE_FUNCTION(ClickControl)
     MODULE_FUNCTION(PressControl)
+    MODULE_FUNCTION(OpenContextMenu)
     MODULE_FUNCTION(SetControlValue)
     MODULE_FUNCTION(ScrollItemIntoView)
     MODULE_FUNCTION(FocusControl)

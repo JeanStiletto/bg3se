@@ -157,8 +157,8 @@ int SDLManager::SDLPollEventInternal(SDL_Event* event, int result)
         auto modifiers = event->key.keysym.mod;
         bool graphOwned = graph::GetInput().Process(event->key.keysym.scancode,
             event->type == SDL_KEYDOWN, event->key.repeat != 0,
-            (modifiers & KMOD_SHIFT) != 0,
-            (modifiers & (KMOD_CTRL | KMOD_ALT | KMOD_GUI | KMOD_MODE)) != 0);
+            (modifiers & KMOD_SHIFT) != 0, (modifiers & KMOD_CTRL) != 0,
+            (modifiers & (KMOD_ALT | KMOD_GUI | KMOD_MODE)) != 0);
         if (graphOwned) {
             // Observe the edge even when a UI graph owns it: a held menu key
             // must never become a fresh world command after the menu closes.

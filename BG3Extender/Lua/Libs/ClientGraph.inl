@@ -379,15 +379,20 @@ bool SelectTab(lua_State* L, Noesis::BaseComponent* owner, Noesis::FrameworkElem
     return true;
 }
 
-bool SetInputContext(lua_State* L, STDString context, Array<SDLScanCode> keys)
+bool SetInputContext(lua_State* L, STDString context, Array<SDLScanCode> keys,
+    std::optional<Array<SDLScanCode>> ctrlKeys)
 {
     RequireUpdate(L);
-    bg3se::graph::Input::Keys mask{};
-    for (auto key : keys) {
-        auto index = static_cast<unsigned>(key);
-        if (index < mask.size()) mask[index] = true;
-    }
-    return bg3se::graph::GetInput().Publish(std::string(context.c_str()), mask);
+    auto toMask = [](Array<SDLScanCode> const& list) {
+        bg3se::graph::Input::Keys mask{};
+        for (auto key : list) {
+            auto index = static_cast<unsigned>(key);
+            if (index < mask.size()) mask[index] = true;
+        }
+        return mask;
+    };
+    return bg3se::graph::GetInput().Publish(std::string(context.c_str()), toMask(keys),
+        ctrlKeys ? toMask(*ctrlKeys) : bg3se::graph::Input::Keys{});
 }
 
 void ResetInput() { bg3se::graph::GetInput().Reset(); }
@@ -402,7 +407,8 @@ UserReturn PollInput(lua_State* L)
     lua::push(L, STDString(event->Context.c_str()));
     lua::push(L, static_cast<SDLScanCode>(event->Key));
     lua::push(L, event->Shift);
-    return 3;
+    lua::push(L, event->Ctrl);
+    return 4;
 }
 
 void RegisterGraphLib()

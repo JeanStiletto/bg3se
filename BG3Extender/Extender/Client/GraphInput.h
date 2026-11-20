@@ -18,19 +18,25 @@ public:
     using Clock = std::chrono::steady_clock;
     using Time = Clock::time_point;
     using Keys = std::array<bool, 512>;
-    struct Event { std::string Context; int Key; bool Shift; };
+    struct Event { std::string Context; int Key; bool Shift; bool Ctrl; };
     static constexpr auto Lease = std::chrono::milliseconds(500);
     static constexpr size_t Capacity = 32;
 
     bool Publish(std::string context, Keys keys, Time now = Clock::now()) {
+        return Publish(std::move(context), keys, Keys{}, now);
+    }
+    // ctrlKeys are the keys the graph also owns with Ctrl held (zone jumps).
+    // Every other Ctrl, Alt or GUI chord still belongs to BG3.
+    bool Publish(std::string context, Keys keys, Keys ctrlKeys, Time now = Clock::now()) {
         std::lock_guard lock(mutex_);
         Expire(now);
         if (!focused_ || !keyboardMode_) return false;
-        if (context != context_ || keys != keys_) {
+        if (context != context_ || keys != keys_ || ctrlKeys != ctrlKeys_) {
             queue_.clear();
             ++generation_;
             context_ = std::move(context);
             keys_ = keys;
+            ctrlKeys_ = ctrlKeys;
         }
         deadline_ = now + Lease;
         return !context_.empty();
@@ -63,7 +69,7 @@ public:
         return focused_ && keyboardMode_;
     }
 
-    bool Process(int key, bool pressed, bool repeat, bool shift, bool otherModifier,
+    bool Process(int key, bool pressed, bool repeat, bool shift, bool ctrl, bool otherModifier,
         Time now = Clock::now()) {
         std::lock_guard lock(mutex_);
         Expire(now);
@@ -75,21 +81,21 @@ public:
         }
         bool alreadyDown = down_[key];
         down_[key] = true;
-        if (!alreadyDown && !repeat && !otherModifier
+        if (!alreadyDown && !repeat && !ctrl && !otherModifier
             && (Repeatable(key) || key == 40 || key == 43 || key == 44 || key == 88))
             keyboardMode_ = true;
         if (alreadyDown || repeat) {
             // Never capture a repeat of a key whose initial press went to BG3.
             if (!captured_[key]) return false;
             if (!context_.empty() && heldGeneration_[key] == generation_
-                && keys_[key] && !otherModifier && Repeatable(key))
-                Enqueue(key, shift);
+                && Owned(key, ctrl) && !otherModifier && Repeatable(key))
+                Enqueue(key, shift, ctrl);
             return true;
         }
-        if (!focused_ || context_.empty() || !keys_[key] || otherModifier) return false;
+        if (!focused_ || context_.empty() || !Owned(key, ctrl) || otherModifier) return false;
         captured_[key] = true;
         heldGeneration_[key] = generation_;
-        Enqueue(key, shift);
+        Enqueue(key, shift, ctrl);
         return true;
     }
 
@@ -104,20 +110,21 @@ public:
 
 private:
     static bool Repeatable(int key) { return key >= 79 && key <= 82; } // SDL arrows
-    void Enqueue(int key, bool shift) {
+    bool Owned(int key, bool ctrl) const { return ctrl ? ctrlKeys_[key] : keys_[key]; }
+    void Enqueue(int key, bool shift, bool ctrl) {
         if (queue_.size() == Capacity) {
             // Cancel the whole burst, including actions; never replay a partial
             // navigation sequence followed by activation on the wrong control.
             Clear();
             return;
         }
-        queue_.push_back({context_, key, shift});
+        queue_.push_back({context_, key, shift, ctrl});
     }
-    void Clear() { ++generation_; context_.clear(); keys_.fill(false); queue_.clear(); }
+    void Clear() { ++generation_; context_.clear(); keys_.fill(false); ctrlKeys_.fill(false); queue_.clear(); }
     void Expire(Time now) { if (!context_.empty() && now >= deadline_) Clear(); }
     std::mutex mutex_;
     std::string context_;
-    Keys keys_{}, down_{}, captured_{};
+    Keys keys_{}, ctrlKeys_{}, down_{}, captured_{};
     std::array<uint64_t, 512> heldGeneration_{};
     uint64_t generation_{};
     std::deque<Event> queue_;

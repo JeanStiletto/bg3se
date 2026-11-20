@@ -3,6 +3,8 @@
 #include <GameDefinitions/Controllers/Input.h>
 #include <GameDefinitions/Input.h>
 #include <GameDefinitions/Picking.h>
+#include <GameDefinitions/Level.h>
+#include <GameDefinitions/Ai.h>
 
 /// <lua_module>Navigation</lua_module>
 BEGIN_NS(ecl::lua::navigation)
@@ -56,6 +58,73 @@ UserReturn SampleSurface(lua_State* L,glm::vec3 position) {
     auto key=std::to_string(tilePos.SubgridId)+":"+std::to_string(tilePos.X)+":"+std::to_string(tilePos.Y);
     lua::push(L,STDString(key.c_str()));
     lua::push(L,tile->Flags.GetGroundSurface()); lua::push(L,tile->Flags.GetCloudSurface()); return 4;
+}
+// Committed, readable memory of at least size bytes. The shroud chain below uses
+// offsets reversed from the executable, so every link is checked before reading.
+static bool Readable(void const* p,size_t size) {
+    if(!p) return false;
+    MEMORY_BASIC_INFORMATION info{};
+    if(!VirtualQuery(p,&info,sizeof(info)) || info.State!=MEM_COMMIT) return false;
+    if(info.Protect&(PAGE_NOACCESS|PAGE_GUARD)) return false;
+    auto end=(uint8_t const*)info.BaseAddress+info.RegionSize;
+    return (uint8_t const*)p+size<=end;
+}
+template<class T> static T ReadAt(void const* base,size_t offset) {
+    T value{}; memcpy(&value,(uint8_t const*)base+offset,sizeof(T)); return value;
+}
+// The client's explored-area grid (fog of war, "shroud"), as the minimap shows it.
+// Reversed on bg3_dx11 v4.76.31.656 from the NETMSG_SHROUD_UPDATE handler:
+// CurrentLevel+0xB8 -> +0x48 -> HashMap<int32,Grid*>* at +0x10, key -1. Grid: +0x0C
+// float cells per metre, +0x10 cells, +0x18 byte size, +0x20/+0x24 width/height,
+// +0x28..+0x34 min X/Z and max X/Z (int metres), +0x38 bytes per cell. Column is
+// (x-minX)*scale, row is (maxZ-z)*scale. 0 is shrouded, 255 explored.
+UserReturn GetShroud(lua_State* L) {
+    graph::RequireUpdate(L);
+    auto manager=GetStaticSymbols().GetClientLevelManager();
+    auto level=manager?manager->CurrentLevel:nullptr;
+    auto fail=[L](char const* reason) { lua::push(L,nullptr); lua::push(L,STDString(reason)); return 2; };
+    if(!level || !Readable(level,0xC0)) return fail("no client level");
+    auto owner=ReadAt<uint8_t*>(level,0xB8);
+    if(!Readable(owner,0x50)) return fail("no shroud owner");
+    auto data=ReadAt<uint8_t*>(owner,0x48);
+    if(!Readable(data,0x18)) return fail("no shroud data");
+    auto map=ReadAt<HashMap<int32_t,uint8_t*>*>(data,0x10);
+    if(!Readable(map,sizeof(HashMap<int32_t,uint8_t*>))) return fail("no shroud map");
+    auto entry=map->try_get(-1);
+    if(!entry || !Readable(*entry,0x48)) return fail("no shroud grid");
+    auto grid=*entry;
+    auto scale=ReadAt<float>(grid,0x0C); auto cells=ReadAt<uint8_t*>(grid,0x10);
+    auto size=ReadAt<uint64_t>(grid,0x18);
+    auto width=ReadAt<int32_t>(grid,0x20), height=ReadAt<int32_t>(grid,0x24);
+    auto stride=ReadAt<int32_t>(grid,0x38);
+    if(!(scale>0) || width<=0 || height<=0 || stride<=0 || stride>16
+        || size!=(uint64_t)width*height*stride || size>(64ull<<20) || !Readable(cells,size))
+        return fail("unexpected shroud layout");
+    STDString packed; packed.resize((size_t)width*height);
+    for(size_t i=0;i<packed.size();i++) packed[i]=(char)cells[i*stride];
+    lua_createtable(L,0,9);
+    lua::setfield(L,"Scale",scale);
+    lua::setfield(L,"MinX",ReadAt<int32_t>(grid,0x28)); lua::setfield(L,"MinZ",ReadAt<int32_t>(grid,0x2C));
+    lua::setfield(L,"MaxX",ReadAt<int32_t>(grid,0x30)); lua::setfield(L,"MaxZ",ReadAt<int32_t>(grid,0x34));
+    lua::setfield(L,"Width",width); lua::setfield(L,"Height",height);
+    lua_pushlstring(L,packed.data(),packed.size()); lua_setfield(L,-2,"Cells");
+    return 1;
+}
+// The AI subgrid at a position: its world translation and, on moving platforms such
+// as the Nautiloid, the platform-relative position the subgrid was authored at.
+UserReturn GetSubgridInfo(lua_State* L,glm::vec3 position) {
+    graph::RequireUpdate(L); auto grid=lua::level::GetAiGrid(L);
+    AiSubgrid* subgrid{}; AiTilePos tilePos{}; AiGridTile const* tile{};
+    if(!grid || !grid->ToTilePos(AiGrid::ToWorldPos(position),subgrid,tilePos,tile) || !subgrid) {
+        lua::push(L,nullptr); return 1;
+    }
+    lua_createtable(L,0,6);
+    lua::setfield(L,"Translate",subgrid->Translate);
+    lua::setfield(L,"RelativePlatformPosition",subgrid->RelativePlatformPosition);
+    lua::setfield(L,"CellSize",subgrid->CellSize);
+    lua::setfield(L,"SizeX",subgrid->SizeX); lua::setfield(L,"SizeY",subgrid->SizeY);
+    lua::setfield(L,"IsActive",subgrid->IsActive);
+    return 1;
 }
 Array<SurfaceTemplate*> GetSurfaceTemplates(lua_State* L) {
     graph::RequireUpdate(L); Array<SurfaceTemplate*> result;
@@ -169,6 +238,26 @@ std::tuple<bool,STDString> ActAt(lua_State* L,EntityHandle actor,glm::vec3 point
         (int)type,priority,(int)accepted,
         controller->RunningTask?(int)controller->RunningTask->TaskType:-1,
         (int)(accepted && controller->RunningTask && controller->RunningTask->IsReady()));
+    // Live 2026-11-20 (Nautiloid): loot on a corpse and use on a pod were installed
+    // and ready, yet never ran. The picking state above is restored when this call
+    // returns, before the task's Enter on the next update, so a task that takes its
+    // target from the hover then has none. Report what the installed task holds and
+    // give it the target it was chosen for when it holds nothing.
+    auto running=controller->RunningTask;
+    if(accepted && running && target && !moveOnly) {
+        auto give=[&](EntityHandle& slot,char const* name) {
+            WARN("[world-action] %s target before=%llx wanted=%llx",name,
+                (unsigned long long)slot.Handle,(unsigned long long)target->Handle);
+            if(slot.Handle==0 || slot.Handle==EntityHandle::NullHandle) slot=*target;
+        };
+        switch(running->TaskType) {
+        case CharacterTaskType::Loot: give(static_cast<CharacterTask_Loot*>(running)->Target,"loot"); break;
+        case CharacterTaskType::ItemUse: give(static_cast<CharacterTask_Item_Use*>(running)->Item,"use"); break;
+        case CharacterTaskType::PickUp: give(static_cast<CharacterTask_PickUp*>(running)->Item,"pickup"); break;
+        case CharacterTaskType::Dialog: give(static_cast<CharacterTask_Dialog*>(running)->Target,"dialog"); break;
+        default: break;
+        }
+    }
     return {accepted,STDString(accepted?"native task installed":"game rejected task activation")};
 }
 void RegisterNavigationLib() {
@@ -187,6 +276,8 @@ void RegisterNavigationLib() {
     MODULE_FUNCTION(GetAudioStatus)
     MODULE_FUNCTION(SampleSurface)
     MODULE_FUNCTION(GetSurfaceTemplates)
+    MODULE_FUNCTION(GetShroud)
+    MODULE_FUNCTION(GetSubgridInfo)
     MODULE_FUNCTION(ActAt)
     END_MODULE()
 }

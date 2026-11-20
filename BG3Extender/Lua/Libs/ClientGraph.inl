@@ -293,7 +293,9 @@ bool PressControl(lua_State* L, Noesis::FrameworkElement* control)
 bool ScrollItemIntoView(lua_State* L, Noesis::FrameworkElement* list, Noesis::BaseComponent* item)
 {
     RequireUI(L);
-    if (!IsAvailable() || !list->mView || !IsA(list, "ListBox")) return false;
+    // A TreeView or an expanded TreeViewItem owns its own children's containers,
+    // so a nested journal entry is realized through its realized parent.
+    if (!IsAvailable() || !list->mView || !IsA(list, "ItemsControl")) return false;
     Noesis::Ptr<Noesis::FrameworkElement> keepList(list);
     Noesis::Ptr<Noesis::BaseComponent> keepItem(item);
     // Same routine called by ListBox::ScrollIntoView: find the item in the
@@ -347,9 +349,11 @@ bool FocusControl(lua_State* L, Noesis::FrameworkElement* control,
     auto const& s = GetStaticSymbols();
     using Bring = void(Noesis::FrameworkElement*);
     using Focus = bool(Noesis::UIElement*, bool);
-    // Header items change tabs when selected; only settings row containers are
-    // supplied here. Resolve all objects again in Lua before each navigation.
-    if (keepContainer && IsA(keepContainer.GetPtr(), "ListBoxItem") && Enabled(L, keepContainer.GetPtr()))
+    // Header items change tabs when selected; only list rows and journal tree
+    // rows are supplied here. Their IsSelected binding moves the game's
+    // selection as a click does. Resolve all objects again in Lua before each navigation.
+    if (keepContainer && (IsA(keepContainer.GetPtr(), "ListBoxItem") || IsA(keepContainer.GetPtr(), "TreeViewItem"))
+        && Enabled(L, keepContainer.GetPtr()))
         SetSelected(keepContainer.GetPtr());
     if (!control->mView) return false; // selection can rebuild the screen
     auto target = keepContainer ? keepContainer.GetPtr() : control;

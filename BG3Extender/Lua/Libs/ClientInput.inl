@@ -1,4 +1,5 @@
 #include <Extender/ScriptExtender.h>
+#include <GameDefinitions/Input.h>
 
 /// <lua_module>Input</lua_module>
 BEGIN_NS(ecl::lua::input)
@@ -36,6 +37,25 @@ void InjectKeyUp(SDLScanCode key, std::optional<SDLKeyModifier> modifiers)
     InjectKeyEvent(SDL_KEYUP, SDL_RELEASED, key, modifiers);
 }
 
+// A raw input change through the game's own injection queue (InputManager.InputInjects): the
+// game processes it as the device input itself, binding it to events such as Action1 for the
+// left mouse button (raw "left2"). Device: 0 keyboard, 1 mouse (EInputDeviceId).
+bool InjectRawInput(InputRawType input, bool pressed, std::optional<int> device)
+{
+    auto manager = *GetStaticSymbols().ls__gInputManager;
+    if (!manager) return false;
+    bg3se::input::InjectInputData inject{};
+    inject.Input.InputId = input;
+    inject.Input.DeviceId = (bg3se::input::InputDeviceId)device.value_or((int)bg3se::input::EInputDeviceId::Mouse);
+    inject.Value.Value = pressed ? 1.0f : 0.0f;
+    inject.Value.Value2 = 0.0f;
+    inject.Value.State = pressed ? InputState::Pressed : InputState::Released;
+    inject.InjectRawInput = true;
+    inject.Debug = false;
+    manager->InputInjects.push_back(inject);
+    return true;
+}
+
 bg3se::input::InputManager* GetInputManager()
 {
     return *GetStaticSymbols().ls__gInputManager;
@@ -49,6 +69,7 @@ void RegisterInputLib()
     MODULE_FUNCTION(InjectKeyPress)
     MODULE_FUNCTION(InjectKeyDown)
     MODULE_FUNCTION(InjectKeyUp)
+    MODULE_FUNCTION(InjectRawInput)
     MODULE_FUNCTION(GetInputManager)
     END_MODULE()
 }

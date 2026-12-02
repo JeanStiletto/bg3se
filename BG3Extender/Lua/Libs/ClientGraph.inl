@@ -466,6 +466,8 @@ void ResetPad() { bg3se::pad::GetInput().Reset(); }
 bool CanOwnPad() { return bg3se::pad::GetInput().Available(); }
 void SetPadEnabled(bool enabled) { bg3se::pad::GetInput().SetEnabled(enabled); }
 bool IsPadEnabled() { return bg3se::pad::GetInput().Enabled(); }
+// A press and release of an SDL controller button, given to the game as if pressed.
+bool TapPad(int button) { return bg3se::pad::GetInput().Tap(button); }
 
 UserReturn PollPad(lua_State* L)
 {
@@ -503,6 +505,7 @@ void RegisterGraphLib()
     MODULE_FUNCTION(CanOwnPad)
     MODULE_FUNCTION(SetPadEnabled)
     MODULE_FUNCTION(IsPadEnabled)
+    MODULE_FUNCTION(TapPad)
     MODULE_FUNCTION(PollPad)
     END_MODULE()
 }

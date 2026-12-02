@@ -57,9 +57,20 @@ public:
     // A removed controller sends no releases; nothing it held may stay captured.
     void Disconnect() { std::lock_guard lock(mutex_); Forget(); }
 
+    // Give the game a press and release of a button it never saw, such as its own
+    // d-pad up (Jump) from a chord. Sent the way a lone modifier tap is replayed.
+    bool Tap(int button, Time now = Clock::now()) {
+        std::lock_guard lock(mutex_);
+        if (button < 0 || button >= Buttons || replay_.size() + 2 > ReplayCapacity) return false;
+        replay_.push_back({button, true, which_, now});
+        replay_.push_back({button, false, which_, now + ReplayHold});
+        return true;
+    }
+
     Action Process(int button, bool pressed, int which = 0, Time now = Clock::now()) {
         std::lock_guard lock(mutex_); Expire(now);
         if (button < 0 || button >= Buttons) return Action::Pass;
+        which_ = which;
         if (!pressed) {
             bool consume = captured_[button];
             down_[button] = captured_[button] = false;
@@ -119,7 +130,7 @@ private:
     std::deque<Replay> replay_;
     uint64_t serial_{}, holdSerial_{};
     Time deadline_{};
-    int held_{-1};
+    int held_{-1}, which_{};
     bool used_{}, focused_{true}, enabled_{true};
 };
 inline Input& GetInput() { static Input input; return input; }

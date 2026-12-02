@@ -1,4 +1,5 @@
 #include <Extender/Client/NavigationInput.h>
+#include <Extender/Client/PadInput.h>
 #include <Extender/Client/NavigationAudio.h>
 #include <GameDefinitions/Controllers/Input.h>
 #include <GameDefinitions/Input.h>
@@ -150,7 +151,8 @@ std::tuple<bool,STDString> ActAt(lua_State* L,EntityHandle actor,glm::vec3 point
     if(!helpers->GetComponent<ClientControlComponent>(actor)) return refused("character is not controlled");
     if(!character->InputController) return refused("no input controller");
     if(!character->InputController->IsActive()) return refused("input controller inactive");
-    if(!CanOwnInput()) return refused("keyboard input unavailable");
+    // A pad chord acts too, while its context is live (PadInput.h).
+    if(!CanOwnInput() && !bg3se::pad::GetInput().Owned()) return refused("keyboard or pad input unavailable");
     if(!std::isfinite(point.x)||!std::isfinite(point.y)||!std::isfinite(point.z)) return refused("invalid position");
     auto controller=character->InputController;
     if(moveOnly && controller->PreviewTask && controller->PreviewTask->TaskType==CharacterTaskType::Spell) return refused("spell preview owns movement");

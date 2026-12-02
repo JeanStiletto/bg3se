@@ -4,6 +4,7 @@
 #include <Extender/Client/SDLManager.h>
 #include <Extender/Client/GraphInput.h>
 #include <Extender/Client/NavigationInput.h>
+#include <Extender/Client/PadInput.h>
 #include <Extender/Client/NavigationAudio.h>
 #include <CoreLib/Wrappers.h>
 #include <imgui.h>
@@ -87,6 +88,19 @@ void SDLManager::SDLCreateWindowHooked(const char* title,
 
 int SDLManager::SDLPollEventHooked(SDLPollEventProc* wrapped, SDL_Event* event)
 {
+    // A lone chord modifier tap, given back to the game: press now, release a
+    // few frames later. Injected events skip the hook body, so a replay never
+    // re-enters the chord logic.
+    if (auto replay = pad::GetInput().TakeReplay()) {
+        SDL_Event evt;
+        memset(&evt, 0, sizeof(evt));
+        evt.type = replay->Pressed ? SDL_CONTROLLERBUTTONDOWN : SDL_CONTROLLERBUTTONUP;
+        evt.cbutton.timestamp = SDL_GetTicks();
+        evt.cbutton.which = replay->Which;
+        evt.cbutton.button = static_cast<Uint8>(replay->Button);
+        evt.cbutton.state = replay->Pressed ? SDL_PRESSED : SDL_RELEASED;
+        InjectEvent(evt);
+    }
     if (!injectedEvents_.empty()) {
         std::lock_guard _(injectedEventMutex_);
         *event = *injectedEvents_.begin();
@@ -122,12 +136,15 @@ int SDLManager::SDLPollEventInternal(SDL_Event* event, int result)
         if (event->window.event == SDL_WINDOWEVENT_FOCUS_LOST) {
             graph::GetInput().WindowFocus(false);
             navigation::GetInput().WindowFocus(false);
+            pad::GetInput().WindowFocus(false);
             navigation::audio::Renew(false);
         } else if (event->window.event == SDL_WINDOWEVENT_FOCUS_GAINED) {
             graph::GetInput().WindowFocus(true);
             navigation::GetInput().WindowFocus(true);
+            pad::GetInput().WindowFocus(true);
         }
     }
+    if (event->type == SDL_CONTROLLERDEVICEREMOVED) pad::GetInput().Disconnect();
     gExtender->OnSDLEvent(event);
 
     if (enableUI_ && result == 1) {
@@ -174,6 +191,13 @@ int SDLManager::SDLPollEventInternal(SDL_Event* event, int result)
             if (navigation::GetInput().Process(event->key.keysym.scancode,
                 event->type == SDL_KEYDOWN, event->key.repeat != 0, chordModifiers)) result = 0;
         }
+    }
+
+    if (event->type == SDL_CONTROLLERBUTTONDOWN || event->type == SDL_CONTROLLERBUTTONUP) {
+        // Press and release of a chord both stay here; a lone modifier tap
+        // comes back through TakeReplay above.
+        if (pad::GetInput().Process(event->cbutton.button, event->type == SDL_CONTROLLERBUTTONDOWN,
+            event->cbutton.which) != pad::Input::Action::Pass) result = 0;
     }
 
     if (result == 1 && gExtender->GetClient().HasExtensionState()) {

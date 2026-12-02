@@ -14,7 +14,8 @@ namespace bg3se::pad {
 // button; a bare owned button has no modifier. Encoded chord: button +
 // (modifier + 1) * 32, so modifier part 0 means bare.
 // A modifier's press is held back. Released with no chord, it is replayed to
-// the game as a press and, ReplayHold later, a release. Every press while a
+// the game as a press and, ReplayHold later, a release, unless the context
+// binds the modifier alone: then the lone tap is the layer's command. Every press while a
 // modifier is down belongs to the layer, bound or not, so a chord button can
 // never reach the game (Y must not end the turn), even after the context ended.
 class Input {
@@ -78,8 +79,10 @@ public:
             held_ = -1;
             // A hold that outlived its context, or that made a chord, is the
             // layer's; only a clean lone tap goes back to the game.
-            if (used_ || holdSerial_ != serial_ || context_.empty()
-                || replay_.size() + 2 > ReplayCapacity) return Action::Consume;
+            if (used_ || holdSerial_ != serial_ || context_.empty()) return Action::Consume;
+            // A context that binds the modifier alone takes its lone tap as a command.
+            if (bindings_[Chord(button)]) { Enqueue(Chord(button)); return Action::Consume; }
+            if (replay_.size() + 2 > ReplayCapacity) return Action::Consume;
             replay_.push_back({button, true, which, now});
             replay_.push_back({button, false, which, now + ReplayHold});
             return Action::Replay;

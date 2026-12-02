@@ -28,7 +28,7 @@ Array<int> GetHeldInput(lua_State* L) {
     return result;
 }
 void SetAudioActive(lua_State* L,bool active) {
-    graph::RequireUpdate(L); bg3se::navigation::audio::Renew(active&&CanOwnInput());
+    graph::RequireUpdate(L); bg3se::navigation::audio::Renew(active&&bg3se::navigation::GetInput().Focused());
 }
 bool PlayCue(lua_State* L,STDString bytes,float gain,float pan,float pitch) {
     graph::RequireUpdate(L); return bg3se::navigation::audio::Play(std::string_view(bytes.data(),bytes.size()),gain,pan,pitch);

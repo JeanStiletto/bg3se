@@ -130,7 +130,8 @@ int SDLManager::SDLPollEventInternal(SDL_Event* event, int result)
             && (event->caxis.value > 16000 || event->caxis.value < -16000))) {
         graph::GetInput().ControllerInput();
         navigation::GetInput().ControllerInput();
-        navigation::audio::Renew(false);
+        // Pad input no longer silences navigation audio: the world layer decides, and a lost
+        // window focus still stops it below.
     }
     if (event->type == SDL_WINDOWEVENT) {
         if (event->window.event == SDL_WINDOWEVENT_FOCUS_LOST) {

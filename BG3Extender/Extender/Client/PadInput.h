@@ -55,6 +55,10 @@ public:
             Clear(); context_ = std::move(context); bindings_ = bindings;
             for (int chord = Buttons; chord < Chords; ++chord)
                 if (bindings_[chord]) modifiers_[chord / Buttons - 1] = true;
+            // A chord's command often publishes a new context while its modifier is still
+            // down. A context that still holds that modifier keeps the hold, so the next
+            // chord and the stick under it work; any other context leaves it swallowed.
+            if (held_ >= 0 && modifiers_[held_]) holdSerial_ = serial_;
         }
         deadline_ = now + Lease;
         return !context_.empty();

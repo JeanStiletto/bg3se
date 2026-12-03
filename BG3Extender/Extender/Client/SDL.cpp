@@ -125,6 +125,11 @@ int SDLManager::SDLPollEventSEH(SDL_Event* event, int result)
 int SDLManager::SDLPollEventInternal(SDL_Event* event, int result)
 {
     if (result != 1 || event == nullptr) return result;
+    // A held modifier with a stick flick bound takes the left stick: the game sees it centred
+    // and the flick becomes the layer's chord (PadInput.h).
+    if (event->type == SDL_CONTROLLERAXISMOTION
+        && (event->caxis.axis == SDL_CONTROLLER_AXIS_LEFTX || event->caxis.axis == SDL_CONTROLLER_AXIS_LEFTY)
+        && pad::GetInput().Axis(event->caxis.axis, event->caxis.value)) event->caxis.value = 0;
     if (event->type == SDL_CONTROLLERBUTTONDOWN
         || (event->type == SDL_CONTROLLERAXISMOTION
             && (event->caxis.value > 16000 || event->caxis.value < -16000))) {

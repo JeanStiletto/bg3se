@@ -1,6 +1,7 @@
 #pragma once
 #include <array>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <deque>
 #include <mutex>
@@ -18,6 +19,12 @@ namespace bg3se::pad {
 // binds the modifier alone: then the lone tap is the layer's command. Every press while a
 // modifier is down belongs to the layer, bound or not, so a chord button can
 // never reach the game (Y must not end the turn), even after the context ended.
+// Left stick flicks: while the held modifier has a flick bound, the left stick is the
+// layer's and the game is shown it centred. A push out past FlickOut that comes back
+// inside FlickIn is one flick, given when the stick comes back, in the direction it was
+// pushed furthest. Its chord's button is virtual: FlickFirst plus one of eight directions,
+// clockwise from up. A stick already pushed when the modifier went down must come back to
+// the middle first, so a walk interrupted by the modifier is not a flick.
 class Input {
 public:
     using Clock = std::chrono::steady_clock;
@@ -33,6 +40,8 @@ public:
     static constexpr size_t Capacity = 32;
     static constexpr size_t ReplayCapacity = 8;
     static constexpr int Chord(int button, int modifier = -1) { return button + (modifier + 1) * Buttons; }
+    static constexpr int FlickFirst = 24, Directions = 8;
+    static constexpr int FlickOut = 16000, FlickIn = 8000;
 
     bool Publish(std::string context, Bindings bindings, Time now = Clock::now()) {
         std::lock_guard lock(mutex_); Expire(now);
@@ -76,7 +85,7 @@ public:
             bool consume = captured_[button];
             down_[button] = captured_[button] = false;
             if (button != held_) return consume ? Action::Consume : Action::Pass;
-            held_ = -1;
+            held_ = -1; flick_ = -1;
             // A hold that outlived its context, or that made a chord, is the
             // layer's; only a clean lone tap goes back to the game.
             if (used_ || holdSerial_ != serial_ || context_.empty()) return Action::Consume;
@@ -98,11 +107,32 @@ public:
         if (!focused_ || context_.empty()) return Action::Pass;
         if (modifiers_[button]) {
             held_ = button; used_ = false; holdSerial_ = serial_; captured_[button] = true;
+            flick_ = -1; ready_ = Square(stick_[0]) + Square(stick_[1]) <= Square(FlickIn);
             return Action::Consume;
         }
         if (!bindings_[Chord(button)]) return Action::Pass;
         captured_[button] = true; Enqueue(Chord(button));
         return Action::Consume;
+    }
+    // An SDL left stick axis (0 x, 1 y; y grows downward). True: the game must see it centred.
+    bool Axis(int axis, int value, Time now = Clock::now()) {
+        std::lock_guard lock(mutex_); Expire(now);
+        if (axis != 0 && axis != 1) return false;
+        stick_[axis] = value;
+        if (held_ < 0 || holdSerial_ != serial_ || context_.empty() || !FlicksBound(held_)) {
+            flick_ = -1; return false;
+        }
+        long long x = stick_[0], y = stick_[1], length = x * x + y * y;
+        if (!ready_) { ready_ = length <= Square(FlickIn); return true; }
+        if (length >= Square(FlickOut)) {
+            if (flick_ < 0 || length > peak_) { peak_ = length; flick_ = Direction(x, y); }
+            used_ = true;
+        } else if (flick_ >= 0 && length <= Square(FlickIn)) {
+            int chord = Chord(FlickFirst + flick_, held_);
+            flick_ = -1;
+            if (bindings_[chord]) Enqueue(chord);
+        }
+        return true;
     }
     std::optional<Event> Poll(Time now = Clock::now()) {
         std::lock_guard lock(mutex_); Expire(now);
@@ -118,8 +148,19 @@ public:
     }
 
 private:
-    void Clear() { ++serial_; context_.clear(); bindings_.fill(false); modifiers_.fill(false); queue_.clear(); }
-    void Forget() { Clear(); down_.fill(false); captured_.fill(false); held_ = -1; }
+    void Clear() { ++serial_; context_.clear(); bindings_.fill(false); modifiers_.fill(false); queue_.clear(); flick_ = -1; }
+    void Forget() { Clear(); down_.fill(false); captured_.fill(false); held_ = -1; stick_ = {}; }
+    static long long Square(long long value) { return value * value; }
+    bool FlicksBound(int modifier) const {
+        for (int direction = 0; direction < Directions; ++direction)
+            if (bindings_[Chord(FlickFirst + direction, modifier)]) return true;
+        return false;
+    }
+    // Eight directions clockwise from up (SDL's y grows downward).
+    static int Direction(long long x, long long y) {
+        double sector = std::atan2(double(x), double(-y)) / (3.14159265358979323846 / 4);
+        return (int(std::lround(sector)) % Directions + Directions) % Directions;
+    }
     void Expire(Time now) { if (!context_.empty() && now >= deadline_) Clear(); }
     void Enqueue(int chord) {
         if (queue_.size() >= Capacity) { Clear(); return; }
@@ -133,8 +174,10 @@ private:
     std::deque<Replay> replay_;
     uint64_t serial_{}, holdSerial_{};
     Time deadline_{};
-    int held_{-1}, which_{};
-    bool used_{}, focused_{true}, enabled_{true};
+    int held_{-1}, which_{}, flick_{-1};
+    std::array<int, 2> stick_{};
+    long long peak_{};
+    bool used_{}, ready_{}, focused_{true}, enabled_{true};
 };
 inline Input& GetInput() { static Input input; return input; }
 }

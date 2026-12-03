@@ -22,9 +22,10 @@ namespace bg3se::pad {
 // Left stick flicks: while the held modifier has a flick bound, the left stick is the
 // layer's and the game is shown it centred. A push out past FlickOut that comes back
 // inside FlickIn is one flick, given when the stick comes back, in the direction it was
-// last pushed. Held out, it repeats as a held key does on the keyboard's step cursor: the
-// first after FlickDelay, then one every FlickEvery, and nothing more when it comes back
-// (a11y-world.lua steps at 0.35 s, then 0.1 s). Its chord's button is virtual: FlickFirst plus one of eight directions,
+// pushed furthest (SDL sends x and y apart, so a diagonal passes a straight direction on
+// its way back). Held out, it repeats as a held key does on the keyboard's step cursor, in
+// the direction it points now: the first after FlickDelay, then one every FlickEvery, and
+// nothing more when it comes back (a11y-world.lua steps at 0.35 s, then 0.1 s). Its chord's button is virtual: FlickFirst plus one of eight directions,
 // clockwise from up. A stick already pushed when the modifier went down must come back to
 // the middle first, so a walk interrupted by the modifier is not a flick.
 class Input {
@@ -129,8 +130,9 @@ public:
         long long x = stick_[0], y = stick_[1], length = x * x + y * y;
         if (!ready_) { ready_ = length <= Square(FlickIn); return true; }
         if (length >= Square(FlickOut)) {
-            if (flick_ < 0) { repeated_ = false; repeatAt_ = now + FlickDelay; }
-            flick_ = Direction(x, y);
+            if (flick_ < 0) { repeated_ = false; repeatAt_ = now + FlickDelay; peak_ = 0; }
+            pointing_ = Direction(x, y);
+            if (length > peak_) { peak_ = length; flick_ = pointing_; }
             used_ = true;
         } else if (flick_ >= 0 && length <= Square(FlickIn)) {
             int chord = Chord(FlickFirst + flick_, held_);
@@ -143,7 +145,7 @@ public:
         std::lock_guard lock(mutex_); Expire(now);
         // A stick held out sends no events: its repeats are counted here, where the layer asks.
         if (flick_ >= 0 && held_ >= 0 && holdSerial_ == serial_ && !context_.empty() && now >= repeatAt_) {
-            int chord = Chord(FlickFirst + flick_, held_);
+            int chord = Chord(FlickFirst + pointing_, held_);
             if (bindings_[chord]) Enqueue(chord);
             repeated_ = true; repeatAt_ = now + FlickEvery;
         }
@@ -185,7 +187,8 @@ private:
     std::deque<Replay> replay_;
     uint64_t serial_{}, holdSerial_{};
     Time deadline_{};
-    int held_{-1}, which_{}, flick_{-1};
+    int held_{-1}, which_{}, flick_{-1}, pointing_{};
+    long long peak_{};
     std::array<int, 2> stick_{};
     Time repeatAt_{};
     bool used_{}, ready_{}, repeated_{}, focused_{true}, enabled_{true};

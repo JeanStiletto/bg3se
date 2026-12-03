@@ -138,6 +138,31 @@ Array<SurfaceTemplate*> GetSurfaceTemplates(lua_State* L) {
     }
     return result;
 }
+// The pointer hover for a point and, unless it is ground alone, the target there
+// (WorldAction.h: PlaceHover, AimHover). Writes nothing when it refuses.
+static char const* BuildHover(lua_State* L,PlayerPickingHelper* picking,glm::vec3 point,std::optional<EntityHandle> target) {
+    namespace action=bg3se::navigation::action;
+    auto helpers=&State::FromLua(L)->GetEntitySystemHelpers();
+    if(!std::isfinite(point.x)||!std::isfinite(point.y)||!std::isfinite(point.z)) return "invalid position";
+    if(target && !helpers->GetRawComponent(*target,ExtComponentType::Transform)) return "target has no transform";
+    // Preserve game-owned picking validity metadata. Clear the former hit
+    // identities, then replace the positions and target.
+    action::PlaceHover(picking->Inner,point);
+    auto grid=lua::level::GetAiGrid(L); AiSubgrid* subgrid{}; AiTilePos tilePos{}; AiGridTile const* tile{};
+    if(grid && grid->ToTilePos(AiGrid::ToWorldPos(point),subgrid,tilePos,tile) && tile) {
+        picking->Inner.AiGridTile=tile->Flags.Flags;
+        // MoveTo's target preparer checks the native valid-ground bit before
+        // using Position. Derive it from this target's navigation tile, rather
+        // than inheriting whether the physical pointer happened to hit ground.
+        if(!tile->Flags.IsBlocker() && !tile->Flags.IsObstacle()) picking->Inner.field_154_Flags|=1;
+        else picking->Inner.field_154_Flags&=~1;
+    }
+    picking->TargetOverride=point;
+    if(target) action::AimHover(picking->Inner,*target,point,action::ClassifyHit(
+        helpers->GetComponent<ecl::Character>(*target)!=nullptr,
+        helpers->GetRawComponent(*target,ExtComponentType::Death)!=nullptr));
+    return nullptr;
+}
 // Prepare a world target through vanilla task priority functions, then use the
 // controller's native task installation routine. Its next normal update calls
 // Enter/Update on the selected task. No OS pointer, synthetic click or placement.
@@ -175,46 +200,8 @@ std::tuple<bool,STDString> ActAt(lua_State* L,EntityHandle actor,glm::vec3 point
         std::optional<PlayerPickingInRangeEntity> Selection; std::optional<glm::vec3> Override;
         ~Restore() { Helper->Inner=Inner; Helper->Selection=Selection; Helper->TargetOverride=Override; }
     } restore{picking,inner,selection,override};
-    // Preserve game-owned picking validity metadata. Clear the former hit
-    // identities, then replace the positions and target for this callback.
-    picking->Inner.Inner={}; picking->Inner.PlaceableObject={}; picking->Inner.PlaceableEntity={};
-    picking->Inner.Position=point; picking->Inner.WorldPosition=point;
-    picking->Inner.PlaceablePosition=point; picking->Inner.Normal={0,1,0};
-    picking->Inner.PlaceableNormal={0,1,0}; picking->Inner.SceneryPosition=point;
-    picking->Inner.SceneryNormal=picking->Inner.WorldNormal={0,1,0};
-    picking->Inner.PlaceableFraction=picking->Inner.Fraction=picking->Inner.SceneryFraction=1;
-    auto grid=lua::level::GetAiGrid(L); AiSubgrid* subgrid{}; AiTilePos tilePos{}; AiGridTile const* tile{};
-    if(grid && grid->ToTilePos(AiGrid::ToWorldPos(point),subgrid,tilePos,tile) && tile) {
-        picking->Inner.AiGridTile=tile->Flags.Flags;
-        // MoveTo's target preparer checks the native valid-ground bit before
-        // using Position. Derive it from this target's navigation tile, rather
-        // than inheriting whether the physical pointer happened to hit ground.
-        if(!tile->Flags.IsBlocker() && !tile->Flags.IsObstacle()) picking->Inner.field_154_Flags|=1;
-        else picking->Inner.field_154_Flags&=~1;
-    }
-    picking->TargetOverride=point; picking->Selection.reset();
-    if(!moveOnly && target) {
-        if(!helpers->GetRawComponent(*target,ExtComponentType::Transform)) return refused("target has no transform");
-        // Mirror a live pointer hover on the same target. Both hit slots carry
-        // the same hit, and Flags names the hit kind. Observed on the Nautiloid:
-        // item = 1 with Item, Tooltip and PlaceableEntity; corpse = 2 with only
-        // DeadCharacter. In the executable, ItemUse's GetPriority requires
-        // Inner[0].Item == Inner[0].Tooltip, and Dialog's GetPriority takes its
-        // target from Inner[0].Tooltip alone, so living characters carry it too.
-        // Their hit-kind value has not been observed and stays zero.
-        PlayerPickingHelperInner2 hit{};
-        hit.GameObject=*target;
-        if(!helpers->GetComponent<ecl::Character>(*target)) {
-            hit.Item=hit.Tooltip=*target; hit.ItemPosition=hit.TooltipPosition=point; hit.Flags=1;
-            picking->Inner.PlaceableEntity=*target;
-        } else if(helpers->GetRawComponent(*target,ExtComponentType::Death)) {
-            hit.DeadCharacter=*target; hit.DeadCharacterPosition=point; hit.Flags=2;
-        } else {
-            hit.Character=hit.Tooltip=*target; hit.CharacterPosition=hit.TooltipPosition=point;
-            picking->Inner.PlaceableObject=picking->Inner.PlaceableEntity=*target;
-        }
-        picking->Inner.Inner[0]=picking->Inner.Inner[1]=hit;
-    }
+    if(auto reason=BuildHover(L,picking,point,moveOnly?std::nullopt:target)) return refused(reason);
+    picking->Selection.reset();
     CharacterTask* chosen{};
     int priority=-1;
     // Live 2026-12-02 (pad): every movement command was refused with no candidate,
@@ -299,6 +286,17 @@ std::tuple<bool,STDString> ActAt(lua_State* L,EntityHandle actor,glm::vec3 point
     }
     return {accepted,STDString(accepted?"native task installed":"game rejected task activation")};
 }
+// The hover for a point and an optional target, as ActAt builds it, written for this
+// frame. Called from a PickingHelper post-update, after the game rebuilt the hover
+// from the physical pointer, so the game's own click or menu button that follows
+// names this target. The controller selection is left as it is.
+std::tuple<bool,STDString> WriteHover(lua_State* L,glm::vec3 point,std::optional<EntityHandle> target) {
+    auto picking=ui::GetPickingHelper(L,1);
+    if(!picking) return {false,STDString("no picking helper for player 1")};
+    if(!picking->Activated) return {false,STDString("picking helper inactive")};
+    if(auto reason=BuildHover(L,picking,point,target)) return {false,STDString(reason)};
+    return {true,STDString("hover written")};
+}
 void RegisterNavigationLib() {
     DECLARE_MODULE(Navigation,Client)
     BEGIN_MODULE()
@@ -318,6 +316,7 @@ void RegisterNavigationLib() {
     MODULE_FUNCTION(GetShroud)
     MODULE_FUNCTION(GetSubgridInfo)
     MODULE_FUNCTION(ActAt)
+    MODULE_FUNCTION(WriteHover)
     END_MODULE()
 }
 END_NS()

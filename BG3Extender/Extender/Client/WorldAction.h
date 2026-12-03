@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include <type_traits>
 
 namespace bg3se::navigation::action {
 // InputControllerFlags::ControllerMode: the game's own record that a pad drives
@@ -29,4 +30,56 @@ public:
 private:
     T& value_; T bits_; T saved_;
 };
+
+// The pointer hit the game builds when the mouse rests on something, built for a
+// target the layer names instead. ActAt builds it for the one call that chooses a
+// task; WriteHover keeps it on screen frame after frame until the game's own click
+// or menu button reads it. Both build it here, so there is one rule.
+//
+// Both hit slots carry the same hit, and Flags names its kind. Observed on the
+// Nautiloid: item = 1 with Item, Tooltip and PlaceableEntity; corpse = 2 with only
+// DeadCharacter. In the executable, ItemUse's GetPriority requires
+// Inner[0].Item == Inner[0].Tooltip, and Dialog's GetPriority takes its target from
+// Inner[0].Tooltip alone, so living characters carry it too. Their hit-kind value
+// has not been observed and stays zero. Live 2026-12-03: an item written as a
+// living character (Character = Tooltip = the item, kind 0), then the pad's X, hung
+// the game in its own update.
+enum class HitKind : uint8_t { Character = 0, Item = 1, Corpse = 2 };
+
+inline HitKind ClassifyHit(bool isCharacter, bool isDead) {
+    if (!isCharacter) return HitKind::Item;
+    return isDead ? HitKind::Corpse : HitKind::Character;
+}
+
+// Clears the former hit identities and puts every position at the point. The
+// game-owned validity metadata (AiGridTile, field_154_Flags) is left to the caller,
+// which derives it from the point's navigation tile.
+template<class Inner, class Vec> void PlaceHover(Inner& inner, Vec point) {
+    inner.Inner = {}; inner.PlaceableObject = {}; inner.PlaceableEntity = {};
+    inner.Position = point; inner.WorldPosition = point; inner.PlaceablePosition = point;
+    inner.SceneryPosition = point;
+    inner.Normal = inner.PlaceableNormal = inner.SceneryNormal = inner.WorldNormal = Vec{ 0, 1, 0 };
+    inner.PlaceableFraction = inner.Fraction = inner.SceneryFraction = 1;
+}
+
+// Names the target in both hit slots as the pointer would name it.
+template<class Inner, class Handle, class Vec> void AimHover(Inner& inner, Handle target, Vec point, HitKind kind) {
+    std::remove_cvref_t<decltype(inner.Inner[0])> hit{};
+    hit.GameObject = target;
+    switch (kind) {
+    case HitKind::Item:
+        hit.Item = hit.Tooltip = target; hit.ItemPosition = hit.TooltipPosition = point;
+        inner.PlaceableEntity = target;
+        break;
+    case HitKind::Corpse:
+        hit.DeadCharacter = target; hit.DeadCharacterPosition = point;
+        break;
+    case HitKind::Character:
+        hit.Character = hit.Tooltip = target; hit.CharacterPosition = hit.TooltipPosition = point;
+        inner.PlaceableObject = inner.PlaceableEntity = target;
+        break;
+    }
+    hit.Flags = static_cast<uint8_t>(kind);
+    inner.Inner[0] = inner.Inner[1] = hit;
+}
 }

@@ -438,6 +438,8 @@ bool SetInputContext(lua_State* L, STDString context, Array<SDLScanCode> keys,
 void ResetInput() { bg3se::graph::GetInput().Reset(); }
 bool IsKeyboardMode() { return bg3se::graph::GetInput().KeyboardMode(); }
 bool CanOwnInput() { return bg3se::graph::GetInput().Available(); }
+// The game window has focus, on either device: a followed pad screen is read only then.
+bool IsWindowFocused() { return bg3se::graph::GetInput().Focused(); }
 
 UserReturn PollInput(lua_State* L)
 {
@@ -499,6 +501,7 @@ void RegisterGraphLib()
     MODULE_FUNCTION(ResetInput)
     MODULE_FUNCTION(IsKeyboardMode)
     MODULE_FUNCTION(CanOwnInput)
+    MODULE_FUNCTION(IsWindowFocused)
     MODULE_FUNCTION(PollInput)
     MODULE_FUNCTION(SetPadContext)
     MODULE_FUNCTION(ResetPad)

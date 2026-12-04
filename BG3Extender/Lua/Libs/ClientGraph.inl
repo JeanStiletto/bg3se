@@ -269,6 +269,39 @@ bool ClickControl(lua_State* L, Noesis::FrameworkElement* control)
     return true;
 }
 
+// A command source that is no button (a MenuItem) runs its own Command with its own
+// CommandParameter, as its click would. Noesis clicks a MenuItem only under a real pointer,
+// and a parameter read into Lua comes back unboxed: the world menu's generated rows
+// (ContextActionPressed with the row's ActionId) refused it. Both values are taken where
+// Noesis stores them, so the parameter stays the game's own boxed value.
+bool RunCommand(lua_State* L, Noesis::FrameworkElement* control)
+{
+    RequireUI(L);
+    auto reject = [&](char const* reason) {
+        ERR("[graph] RunCommand rejected: type=%s reason=%s", control->GetClassType()->GetName(), reason);
+        return false;
+    };
+    if (!IsAvailable()) return reject("native UI mappings unavailable");
+    if (!control->mView) return reject("control detached from view");
+    if (!Enabled(L, control)) return reject("control disabled");
+    auto const& cls = Noesis::gClassCache.GetClass(control->GetClassType());
+    auto stored = [&](char const* name) -> void* {
+        auto prop = cls.Names.try_get(FixedString(name));
+        if (!prop || !prop->DepProperty) return nullptr;
+        auto dependency = static_cast<Noesis::DependencyObject const*>(control);
+        auto value = dependency->mValues.Find(prop->DepProperty);
+        if (value == dependency->mValues.End() || !value->value->flags.isInitialized) return nullptr;
+        return FinalStorage(value->value);
+    };
+    auto command = static_cast<Noesis::ICommand*>(stored("Command"));
+    if (!command) return reject("no command");
+    auto parameter = static_cast<Noesis::BaseComponent*>(stored("CommandParameter"));
+    Noesis::Ptr<Noesis::FrameworkElement> keepControl(control);
+    if (!command->CanExecute(parameter)) return reject("command cannot execute");
+    command->Execute(parameter);
+    return true;
+}
+
 // ActiveRoll's boost modifier Grids use MouseDown. Dispatch that authored event
 // with real button args; buttons (including the flyout) use Activate instead.
 // Keep it distinct from OnClick and MouseLeftButtonDown to avoid double actions.
@@ -502,6 +535,7 @@ void RegisterGraphLib()
     MODULE_FUNCTION(Children)
     MODULE_FUNCTION(Activate)
     MODULE_FUNCTION(ClickControl)
+    MODULE_FUNCTION(RunCommand)
     MODULE_FUNCTION(PressControl)
     MODULE_FUNCTION(OpenContextMenu)
     MODULE_FUNCTION(SetControlValue)

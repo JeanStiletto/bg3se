@@ -25,8 +25,8 @@ namespace bg3se::pad {
 // pushed furthest (SDL sends x and y apart, so a diagonal passes a straight direction on
 // its way back). Held out, it repeats as a held key does on the keyboard's step cursor, in
 // the direction it points now: the first after FlickDelay, then one every FlickEvery, and
-// nothing more when it comes back (a11y-world.lua steps at 0.35 s, then 0.1 s). Its chord's button is virtual: FlickFirst plus one of eight directions,
-// clockwise from up. A stick already pushed when the modifier went down must come back to
+// nothing more when it comes back. Its chord's button is virtual: FlickFirst plus one of
+// eight directions, clockwise from up. A stick already pushed when the modifier went down must come back to
 // the middle first, so a walk interrupted by the modifier is not a flick. The game is shown the
 // stick centred the moment the modifier takes it, so that walk stops at once, and shown where
 // it really is the moment the hold ends (TakeStick), not at the stick's next movement.

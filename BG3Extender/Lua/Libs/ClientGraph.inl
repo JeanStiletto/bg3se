@@ -293,8 +293,23 @@ bool RunCommand(lua_State* L, Noesis::FrameworkElement* control)
         if (value == dependency->mValues.End() || !value->value->flags.isInitialized) return nullptr;
         return FinalStorage(value->value);
     };
-    auto command = static_cast<Noesis::ICommand*>(stored("Command"));
-    if (!command) return reject("no command");
+    // Noesis stores a reference value as Ptr<BaseComponent>: the object's start, not its
+    // ICommand. A command class derives BaseComponent first and ICommand after it, so the
+    // interface is found as DynamicCast finds it, at the offset the class's interface table
+    // records. Taken as the interface directly, Execute ran another virtual function and the
+    // game ended on the spot (2026-12-04, Talk in the world menu).
+    auto object = static_cast<Noesis::BaseComponent*>(stored("Command"));
+    if (!object) return reject("no command");
+    Noesis::ICommand* command{};
+    for (auto cls = object->GetClassType(); cls && !command; cls = cls->GetBase()) {
+        for (auto const& ancestor : *Noesis::TypeHelpers::GetInterfaces(cls)) {
+            if (ancestor.type == Noesis::gStaticSymbols.Types.ICommand.Type) {
+                command = reinterpret_cast<Noesis::ICommand*>(reinterpret_cast<uint8_t*>(object) + ancestor.offset);
+                break;
+            }
+        }
+    }
+    if (!command) return reject("command object has no ICommand");
     auto parameter = static_cast<Noesis::BaseComponent*>(stored("CommandParameter"));
     Noesis::Ptr<Noesis::FrameworkElement> keepControl(control);
     if (!command->CanExecute(parameter)) return reject("command cannot execute");

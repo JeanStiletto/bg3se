@@ -110,10 +110,22 @@ UserReturn Children(lua_State* L, Noesis::Visual const* object)
         auto framework = static_cast<Noesis::FrameworkElement const*>(object);
         count = Noesis::FrameworkElementHelpers::GetLogicalChildrenCount(framework);
         if (count > 16000) return luaL_error(L, "Graph logical child limit exceeded");
-        for (uint32_t i = 1; i <= count; ++i) {
-            auto child = Noesis::FrameworkElementHelpers::GetLogicalChild(framework, i);
-            if (child && Noesis::TypeHelpers::IsDescendantOf(child->GetClassType(), Noesis::gStaticSymbols.TypeClasses.Visual.Type))
-                append(static_cast<Noesis::Visual*>(child));
+        for (uint32_t i = 0; i < count; ++i) {
+            // GetLogicalChild returns an owning Ptr, held here while the child is looked at.
+            // A child that only this Ptr holds is no part of the tree and is destroyed when
+            // the Ptr goes, so it is never handed out: 2026-12-04 one was, the walk went into
+            // it, and the game stopped on a pure virtual call (pinning a radial tooltip).
+            Noesis::Ptr<Noesis::BaseComponent> child = framework->GetLogicalChild(i);
+            if (!child) continue;
+            if (Noesis::ObjectHelpers::GetNumReferences(child.GetPtr()) <= 1) {
+                static std::unordered_set<Noesis::TypeClass const*> noted;
+                if (noted.insert(framework->GetClassType()).second)
+                    WARN("[graph] Children: left out a logical child nothing else holds, under %s",
+                        framework->GetClassType()->GetName());
+                continue;
+            }
+            if (Noesis::TypeHelpers::IsDescendantOf(child->GetClassType(), Noesis::gStaticSymbols.TypeClasses.Visual.Type))
+                append(static_cast<Noesis::Visual*>(child.GetPtr()));
         }
     }
     return 1;

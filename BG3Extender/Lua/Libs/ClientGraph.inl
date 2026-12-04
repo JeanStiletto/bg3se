@@ -131,6 +131,18 @@ UserReturn Children(lua_State* L, Noesis::Visual const* object)
     return 1;
 }
 
+// One step up the visual tree, nil at its root. A line of text often sits inside the element
+// that carries its tooltip (a feature row's Border); the pointer's tooltip is found the same way,
+// from the element under it upwards.
+UserReturn Parent(lua_State* L, Noesis::Visual const* object)
+{
+    RequireUI(L);
+    auto parent = Noesis::VisualHelpers::GetVisualParent(object);
+    if (parent) lua::MakeObjectRef(L, parent);
+    else lua::push(L, nullptr);
+    return 1;
+}
+
 struct ObjectValue {
     Noesis::Type const* Type{};
     void* Value{};
@@ -548,6 +560,7 @@ void RegisterGraphLib()
     MODULE_FUNCTION(GetRoot)
     MODULE_FUNCTION(Read)
     MODULE_FUNCTION(Children)
+    MODULE_FUNCTION(Parent)
     MODULE_FUNCTION(Activate)
     MODULE_FUNCTION(ClickControl)
     MODULE_FUNCTION(RunCommand)

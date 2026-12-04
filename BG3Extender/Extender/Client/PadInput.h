@@ -27,7 +27,9 @@ namespace bg3se::pad {
 // the direction it points now: the first after FlickDelay, then one every FlickEvery, and
 // nothing more when it comes back (a11y-world.lua steps at 0.35 s, then 0.1 s). Its chord's button is virtual: FlickFirst plus one of eight directions,
 // clockwise from up. A stick already pushed when the modifier went down must come back to
-// the middle first, so a walk interrupted by the modifier is not a flick.
+// the middle first, so a walk interrupted by the modifier is not a flick. The game is shown the
+// stick centred the moment the modifier takes it, so that walk stops at once, and shown where
+// it really is the moment the hold ends (TakeStick), not at the stick's next movement.
 class Input {
 public:
     using Clock = std::chrono::steady_clock;
@@ -37,6 +39,7 @@ public:
     using Bindings = std::array<bool, Chords>;
     struct Event { std::string Context; int Chord; };
     struct Replay { int Button; bool Pressed; int Which; Time Due; };
+    struct Stick { int X; int Y; int Which; };
     enum class Action { Pass, Consume, Replay };
     static constexpr auto Lease = std::chrono::milliseconds(500);
     static constexpr auto ReplayHold = std::chrono::milliseconds(80);
@@ -61,11 +64,12 @@ public:
             if (held_ >= 0 && modifiers_[held_]) holdSerial_ = serial_;
         }
         deadline_ = now + Lease;
+        Sync();
         return !context_.empty();
     }
-    void Reset() { std::lock_guard lock(mutex_); Clear(); }
+    void Reset() { std::lock_guard lock(mutex_); Clear(); Sync(); }
     // The off switch: everything passes to the game while it is off.
-    void SetEnabled(bool enabled) { std::lock_guard lock(mutex_); enabled_ = enabled; Clear(); }
+    void SetEnabled(bool enabled) { std::lock_guard lock(mutex_); enabled_ = enabled; Clear(); Sync(); }
     bool Enabled() { std::lock_guard lock(mutex_); return enabled_; }
     bool Available() { std::lock_guard lock(mutex_); return focused_ && enabled_; }
     // A live, unexpired context: the layer is acting for a pad player right now.
@@ -90,6 +94,58 @@ public:
         std::lock_guard lock(mutex_); Expire(now);
         if (button < 0 || button >= Buttons) return Action::Pass;
         which_ = which;
+        auto action = Handle(button, pressed, which, now);
+        Sync();
+        return action;
+    }
+    // An SDL left stick axis (0 x, 1 y; y grows downward). True: the game must see it centred.
+    bool Axis(int axis, int value, Time now = Clock::now()) {
+        std::lock_guard lock(mutex_); Expire(now);
+        if (axis != 0 && axis != 1) return false;
+        stick_[axis] = value;
+        Sync();
+        if (!hidden_) { flick_ = -1; return false; }
+        long long x = stick_[0], y = stick_[1], length = x * x + y * y;
+        if (!ready_) { ready_ = length <= Square(FlickIn); return true; }
+        if (length >= Square(FlickOut)) {
+            if (flick_ < 0) { repeated_ = false; repeatAt_ = now + FlickDelay; peak_ = 0; }
+            pointing_ = Direction(x, y);
+            if (length > peak_) { peak_ = length; flick_ = pointing_; }
+            used_ = true;
+        } else if (flick_ >= 0 && length <= Square(FlickIn)) {
+            int chord = Chord(FlickFirst + flick_, held_);
+            flick_ = -1;
+            if (!repeated_ && bindings_[chord]) Enqueue(chord);
+        }
+        return true;
+    }
+    std::optional<Event> Poll(Time now = Clock::now()) {
+        std::lock_guard lock(mutex_); Expire(now);
+        // A stick held out sends no events: its repeats are counted here, where the layer asks.
+        if (flick_ >= 0 && held_ >= 0 && holdSerial_ == serial_ && !context_.empty() && now >= repeatAt_) {
+            int chord = Chord(FlickFirst + pointing_, held_);
+            if (bindings_[chord]) Enqueue(chord);
+            repeated_ = true; repeatAt_ = now + FlickEvery;
+        }
+        if (queue_.empty()) return {};
+        auto event = std::move(queue_.front()); queue_.pop_front(); return event;
+    }
+    // The next replayed edge once it is due. Replays outlive contexts and focus:
+    // a press already given back to the game always gets its release.
+    std::optional<Replay> TakeReplay(Time now = Clock::now()) {
+        std::lock_guard lock(mutex_);
+        if (replay_.empty() || replay_.front().Due > now) return {};
+        auto replay = replay_.front(); replay_.pop_front(); return replay;
+    }
+    // Where the game must now be shown the left stick, both axes, when the modifier took it
+    // or gave it back while the stick was out of the middle; once.
+    std::optional<Stick> TakeStick() {
+        std::lock_guard lock(mutex_);
+        auto stick = showStick_; showStick_.reset(); return stick;
+    }
+
+private:
+    Action Handle(int button, bool pressed, int which, Time now) {
         if (!pressed) {
             bool consume = captured_[button];
             down_[button] = captured_[button] = false;
@@ -123,50 +179,21 @@ public:
         captured_[button] = true; Enqueue(Chord(button));
         return Action::Consume;
     }
-    // An SDL left stick axis (0 x, 1 y; y grows downward). True: the game must see it centred.
-    bool Axis(int axis, int value, Time now = Clock::now()) {
-        std::lock_guard lock(mutex_); Expire(now);
-        if (axis != 0 && axis != 1) return false;
-        stick_[axis] = value;
-        if (held_ < 0 || holdSerial_ != serial_ || context_.empty() || !FlicksBound(held_)) {
-            flick_ = -1; return false;
-        }
-        long long x = stick_[0], y = stick_[1], length = x * x + y * y;
-        if (!ready_) { ready_ = length <= Square(FlickIn); return true; }
-        if (length >= Square(FlickOut)) {
-            if (flick_ < 0) { repeated_ = false; repeatAt_ = now + FlickDelay; peak_ = 0; }
-            pointing_ = Direction(x, y);
-            if (length > peak_) { peak_ = length; flick_ = pointing_; }
-            used_ = true;
-        } else if (flick_ >= 0 && length <= Square(FlickIn)) {
-            int chord = Chord(FlickFirst + flick_, held_);
-            flick_ = -1;
-            if (!repeated_ && bindings_[chord]) Enqueue(chord);
-        }
-        return true;
-    }
-    std::optional<Event> Poll(Time now = Clock::now()) {
-        std::lock_guard lock(mutex_); Expire(now);
-        // A stick held out sends no events: its repeats are counted here, where the layer asks.
-        if (flick_ >= 0 && held_ >= 0 && holdSerial_ == serial_ && !context_.empty() && now >= repeatAt_) {
-            int chord = Chord(FlickFirst + pointing_, held_);
-            if (bindings_[chord]) Enqueue(chord);
-            repeated_ = true; repeatAt_ = now + FlickEvery;
-        }
-        if (queue_.empty()) return {};
-        auto event = std::move(queue_.front()); queue_.pop_front(); return event;
-    }
-    // The next replayed edge once it is due. Replays outlive contexts and focus:
-    // a press already given back to the game always gets its release.
-    std::optional<Replay> TakeReplay(Time now = Clock::now()) {
-        std::lock_guard lock(mutex_);
-        if (replay_.empty() || replay_.front().Due > now) return {};
-        auto replay = replay_.front(); replay_.pop_front(); return replay;
-    }
-
-private:
     void Clear() { ++serial_; context_.clear(); bindings_.fill(false); modifiers_.fill(false); queue_.clear(); flick_ = -1; }
-    void Forget() { Clear(); down_.fill(false); captured_.fill(false); held_ = -1; stick_ = {}; }
+    void Forget() {
+        Clear(); down_.fill(false); captured_.fill(false); held_ = -1; stick_ = {};
+        hidden_ = false; showStick_.reset();
+    }
+    // The game sees the stick centred exactly while a live hold has a flick bound. On each
+    // change, a stick out of the middle is shown to the game at once: centred, or where it is.
+    void Sync() {
+        bool hide = held_ >= 0 && holdSerial_ == serial_ && !context_.empty() && FlicksBound(held_);
+        if (hide == hidden_) return;
+        hidden_ = hide;
+        if (stick_[0] != 0 || stick_[1] != 0)
+            showStick_ = Stick{hide ? 0 : stick_[0], hide ? 0 : stick_[1], which_};
+        else showStick_.reset();
+    }
     static long long Square(long long value) { return value * value; }
     bool FlicksBound(int modifier) const {
         for (int direction = 0; direction < Directions; ++direction)
@@ -178,7 +205,7 @@ private:
         double sector = std::atan2(double(x), double(-y)) / (3.14159265358979323846 / 4);
         return (int(std::lround(sector)) % Directions + Directions) % Directions;
     }
-    void Expire(Time now) { if (!context_.empty() && now >= deadline_) Clear(); }
+    void Expire(Time now) { if (!context_.empty() && now >= deadline_) { Clear(); Sync(); } }
     void Enqueue(int chord) {
         if (queue_.size() >= Capacity) { Clear(); return; }
         queue_.push_back({context_, chord});
@@ -189,13 +216,14 @@ private:
     std::array<bool, Buttons> modifiers_{}, down_{}, captured_{};
     std::deque<Event> queue_;
     std::deque<Replay> replay_;
+    std::optional<Stick> showStick_;
     uint64_t serial_{}, holdSerial_{};
     Time deadline_{};
     int held_{-1}, which_{}, flick_{-1}, pointing_{};
     long long peak_{};
     std::array<int, 2> stick_{};
     Time repeatAt_{};
-    bool used_{}, ready_{}, repeated_{}, focused_{true}, enabled_{true};
+    bool used_{}, ready_{}, repeated_{}, hidden_{}, focused_{true}, enabled_{true};
 };
 inline Input& GetInput() { static Input input; return input; }
 }

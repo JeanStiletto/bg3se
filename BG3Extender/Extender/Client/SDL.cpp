@@ -101,6 +101,19 @@ int SDLManager::SDLPollEventHooked(SDLPollEventProc* wrapped, SDL_Event* event)
         evt.cbutton.state = replay->Pressed ? SDL_PRESSED : SDL_RELEASED;
         InjectEvent(evt);
     }
+    // The left stick as the game must now see it, when a modifier took it or gave it back.
+    if (auto stick = pad::GetInput().TakeStick()) {
+        for (auto [axis, value] : {std::pair{SDL_CONTROLLER_AXIS_LEFTX, stick->X}, std::pair{SDL_CONTROLLER_AXIS_LEFTY, stick->Y}}) {
+            SDL_Event evt;
+            memset(&evt, 0, sizeof(evt));
+            evt.type = SDL_CONTROLLERAXISMOTION;
+            evt.caxis.timestamp = SDL_GetTicks();
+            evt.caxis.which = stick->Which;
+            evt.caxis.axis = static_cast<Uint8>(axis);
+            evt.caxis.value = static_cast<Sint16>(value);
+            InjectEvent(evt);
+        }
+    }
     if (!injectedEvents_.empty()) {
         std::lock_guard _(injectedEventMutex_);
         *event = *injectedEvents_.begin();

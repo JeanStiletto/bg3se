@@ -30,6 +30,11 @@ namespace bg3se::pad {
 // the middle first, so a walk interrupted by the modifier is not a flick. The game is shown the
 // stick centred the moment the modifier takes it, so that walk stops at once, and shown where
 // it really is the moment the hold ends (TakeStick), not at the stick's next movement.
+// Triggers: SDL sends them as axes, so each is a virtual button, TriggerFirst for the left and
+// one more for the right, pressed once pulled past TriggerDown and released once back under
+// TriggerUp. They then take part in chords like any button. A trigger the layer captured is
+// shown to the game at rest until it is back near rest (TriggerRest), so the game never sees a
+// pull that made a chord, nor the tail of its release.
 class Input {
 public:
     using Clock = std::chrono::steady_clock;
@@ -50,14 +55,17 @@ public:
     static constexpr int FlickOut = 16000, FlickIn = 8000;
     static constexpr auto FlickDelay = std::chrono::milliseconds(350);
     static constexpr auto FlickEvery = std::chrono::milliseconds(100);
+    static constexpr int TriggerFirst = 22, TriggerDown = 16000, TriggerUp = 8000, TriggerRest = 1000;
+    static constexpr bool IsTrigger(int button) { return button == TriggerFirst || button == TriggerFirst + 1; }
 
     bool Publish(std::string context, Bindings bindings, Time now = Clock::now()) {
         std::lock_guard lock(mutex_); Expire(now);
         if (!focused_ || !enabled_) return false;
         if (context != context_ || bindings != bindings_) {
             Clear(); context_ = std::move(context); bindings_ = bindings;
+            // A trigger is never a modifier: its lone tap could not be replayed as a button.
             for (int chord = Buttons; chord < Chords; ++chord)
-                if (bindings_[chord]) modifiers_[chord / Buttons - 1] = true;
+                if (bindings_[chord] && !IsTrigger(chord / Buttons - 1)) modifiers_[chord / Buttons - 1] = true;
             // A chord's command often publishes a new context while its modifier is still
             // down. A context that still holds that modifier keeps the hold, so the next
             // chord and the stick under it work; any other context leaves it swallowed.
@@ -118,6 +126,23 @@ public:
             if (!repeated_ && bindings_[chord]) Enqueue(chord);
         }
         return true;
+    }
+    // An SDL trigger axis (4 left, 5 right; 0 at rest, 32767 pulled fully). True: the game must
+    // see it at rest.
+    bool Trigger(int axis, int value, int which = 0, Time now = Clock::now()) {
+        std::lock_guard lock(mutex_); Expire(now);
+        if (axis != 4 && axis != 5) return false;
+        int button = TriggerFirst + axis - 4, index = axis - 4;
+        bool pressed = down_[button] ? value > TriggerUp : value >= TriggerDown;
+        if (pressed != down_[button]) {
+            which_ = which;
+            if (pressed && Handle(button, true, which, now) != Action::Pass) triggerHidden_[index] = true;
+            if (!pressed) Handle(button, false, which, now);
+            Sync();
+        }
+        bool hide = triggerHidden_[index];
+        if (hide && !down_[button] && value <= TriggerRest) triggerHidden_[index] = false;
+        return hide;
     }
     std::optional<Event> Poll(Time now = Clock::now()) {
         std::lock_guard lock(mutex_); Expire(now);
@@ -181,7 +206,7 @@ private:
     }
     void Clear() { ++serial_; context_.clear(); bindings_.fill(false); modifiers_.fill(false); queue_.clear(); flick_ = -1; }
     void Forget() {
-        Clear(); down_.fill(false); captured_.fill(false); held_ = -1; stick_ = {};
+        Clear(); down_.fill(false); captured_.fill(false); held_ = -1; stick_ = {}; triggerHidden_ = {};
         hidden_ = false; showStick_.reset();
     }
     // The game sees the stick centred exactly while a live hold has a flick bound. On each
@@ -222,6 +247,7 @@ private:
     int held_{-1}, which_{}, flick_{-1}, pointing_{};
     long long peak_{};
     std::array<int, 2> stick_{};
+    std::array<bool, 2> triggerHidden_{};
     Time repeatAt_{};
     bool used_{}, ready_{}, repeated_{}, hidden_{}, focused_{true}, enabled_{true};
 };

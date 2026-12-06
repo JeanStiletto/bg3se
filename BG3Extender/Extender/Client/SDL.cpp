@@ -143,6 +143,10 @@ int SDLManager::SDLPollEventInternal(SDL_Event* event, int result)
     if (event->type == SDL_CONTROLLERAXISMOTION
         && (event->caxis.axis == SDL_CONTROLLER_AXIS_LEFTX || event->caxis.axis == SDL_CONTROLLER_AXIS_LEFTY)
         && pad::GetInput().Axis(event->caxis.axis, event->caxis.value)) event->caxis.value = 0;
+    // The triggers are chord buttons too; one the layer took is shown to the game at rest.
+    if (event->type == SDL_CONTROLLERAXISMOTION
+        && (event->caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERLEFT || event->caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERRIGHT)
+        && pad::GetInput().Trigger(event->caxis.axis, event->caxis.value, event->caxis.which)) event->caxis.value = 0;
     if (event->type == SDL_CONTROLLERBUTTONDOWN
         || (event->type == SDL_CONTROLLERAXISMOTION
             && (event->caxis.value > 16000 || event->caxis.value < -16000))) {

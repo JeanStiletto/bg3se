@@ -35,6 +35,12 @@ namespace bg3se::pad {
 // TriggerUp. They then take part in chords like any button. A trigger the layer captured is
 // shown to the game at rest until it is back near rest (TriggerRest), so the game never sees a
 // pull that made a chord, nor the tail of its release.
+// Both triggers together are one more virtual button, TriggerPair, bare or under a held modifier.
+// Nothing is held back for it: the second trigger pulled while the first is still down makes
+// the pair, and from the moment both are off rest both are shown to the game at rest, until
+// each is back at rest. A first trigger pulled alone stays the game's until the second moves.
+// Under a held modifier whose context binds the pair, a trigger's own chord is given when the
+// trigger comes back without the other, so the pair is never also the single chord.
 class Input {
 public:
     using Clock = std::chrono::steady_clock;
@@ -57,6 +63,7 @@ public:
     static constexpr auto FlickEvery = std::chrono::milliseconds(100);
     static constexpr int TriggerFirst = 22, TriggerDown = 16000, TriggerUp = 8000, TriggerRest = 1000;
     static constexpr bool IsTrigger(int button) { return button == TriggerFirst || button == TriggerFirst + 1; }
+    static constexpr int TriggerPair = 21;
 
     bool Publish(std::string context, Bindings bindings, Time now = Clock::now()) {
         std::lock_guard lock(mutex_); Expire(now);
@@ -132,15 +139,35 @@ public:
     bool Trigger(int axis, int value, int which = 0, Time now = Clock::now()) {
         std::lock_guard lock(mutex_); Expire(now);
         if (axis != 4 && axis != 5) return false;
-        int button = TriggerFirst + axis - 4, index = axis - 4;
+        int button = TriggerFirst + axis - 4, index = axis - 4, other = 1 - index;
+        triggerValue_[index] = value;
+        bool hold = held_ >= 0 && holdSerial_ == serial_ && !context_.empty();
         // Under a live hold the trigger is the layer's from its first movement, as every button
         // pressed under a modifier is: a half pull must not reach the game either.
-        if (held_ >= 0 && holdSerial_ == serial_ && !context_.empty() && value > TriggerRest) triggerHidden_[index] = true;
+        if (hold && value > TriggerRest) triggerHidden_[index] = true;
+        int pair = Chord(TriggerPair, hold ? held_ : -1);
+        bool pairBound = focused_ && !context_.empty() && bindings_[pair];
+        if (pairBound && value > TriggerRest && triggerValue_[other] > TriggerRest) triggerHidden_ = {true, true};
         bool pressed = down_[button] ? value > TriggerUp : value >= TriggerDown;
         if (pressed != down_[button]) {
             which_ = which;
-            if (pressed && Handle(button, true, which, now) != Action::Pass) triggerHidden_[index] = true;
-            if (!pressed) Handle(button, false, which, now);
+            if (pressed && pairBound && down_[TriggerFirst + other] && !pairTaken_) {
+                down_[button] = captured_[button] = captured_[TriggerFirst + other] = true;
+                if (hold) used_ = true;
+                pairTaken_ = true; pending_ = {-1, -1};
+                Enqueue(pair);
+            } else if (pressed) {
+                if (Handle(button, true, which, now) != Action::Pass) triggerHidden_[index] = true;
+                // The chord this pull made under the hold waits for the trigger to come back alone.
+                if (hold && bindings_[pair] && !queue_.empty() && queue_.back().Chord == Chord(button, held_)) {
+                    pending_[index] = queue_.back().Chord; queue_.pop_back();
+                }
+            } else {
+                Handle(button, false, which, now);
+                if (pending_[index] >= 0 && !pairTaken_ && !context_.empty()) Enqueue(pending_[index]);
+                pending_[index] = -1;
+                if (!down_[TriggerFirst] && !down_[TriggerFirst + 1]) pairTaken_ = false;
+            }
             Sync();
         }
         bool hide = triggerHidden_[index];
@@ -207,9 +234,13 @@ private:
         captured_[button] = true; Enqueue(Chord(button));
         return Action::Consume;
     }
-    void Clear() { ++serial_; context_.clear(); bindings_.fill(false); modifiers_.fill(false); queue_.clear(); flick_ = -1; }
+    void Clear() {
+        ++serial_; context_.clear(); bindings_.fill(false); modifiers_.fill(false); queue_.clear(); flick_ = -1;
+        pending_ = {-1, -1};
+    }
     void Forget() {
         Clear(); down_.fill(false); captured_.fill(false); held_ = -1; stick_ = {}; triggerHidden_ = {};
+        triggerValue_ = {}; pending_ = {-1, -1}; pairTaken_ = false;
         hidden_ = false; showStick_.reset();
     }
     // The game sees the stick centred exactly while a live hold has a flick bound. On each
@@ -251,8 +282,9 @@ private:
     long long peak_{};
     std::array<int, 2> stick_{};
     std::array<bool, 2> triggerHidden_{};
+    std::array<int, 2> triggerValue_{}, pending_{-1, -1};
     Time repeatAt_{};
-    bool used_{}, ready_{}, repeated_{}, hidden_{}, focused_{true}, enabled_{true};
+    bool used_{}, ready_{}, repeated_{}, hidden_{}, focused_{true}, enabled_{true}, pairTaken_{};
 };
 inline Input& GetInput() { static Input input; return input; }
 }

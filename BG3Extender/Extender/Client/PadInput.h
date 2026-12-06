@@ -133,6 +133,9 @@ public:
         std::lock_guard lock(mutex_); Expire(now);
         if (axis != 4 && axis != 5) return false;
         int button = TriggerFirst + axis - 4, index = axis - 4;
+        // Under a live hold the trigger is the layer's from its first movement, as every button
+        // pressed under a modifier is: a half pull must not reach the game either.
+        if (held_ >= 0 && holdSerial_ == serial_ && !context_.empty() && value > TriggerRest) triggerHidden_[index] = true;
         bool pressed = down_[button] ? value > TriggerUp : value >= TriggerDown;
         if (pressed != down_[button]) {
             which_ = which;

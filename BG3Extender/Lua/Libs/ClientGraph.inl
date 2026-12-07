@@ -59,6 +59,28 @@ void* FinalStorage(Noesis::StoredValue const* value)
     return complex->base; // evaluated binding result, including expressions
 }
 
+// The value an element stores for a dependency property, or nil where it stores none.
+void PushDependency(lua_State* L, Noesis::BaseObject const* object, Noesis::DependencyProperty const* property, FixedString name)
+{
+    auto dependency = static_cast<Noesis::DependencyObject const*>(object);
+    auto stored = dependency->mValues.Find(property);
+    if (stored == dependency->mValues.End() || !stored->value->flags.isInitialized) {
+        lua::push(L, nullptr);
+        return;
+    }
+    if (name == FixedString("IsChecked") && IsA(object, "ToggleButton")) {
+        // The game stores ToggleButton.IsChecked as Nullable<bool>.
+        // Generic SE conversion does not support this dependency type.
+        auto value = bg3se::graph::ReadNullableBoolean(FinalStorage(stored->value));
+        if (value.has_value()) lua::push(L, *value);
+        else lua::push(L, nullptr);
+        return;
+    }
+    auto symbol = property->GetName();
+    Noesis::StoredValueHelpers::PushValue(L, property->GetType(),
+        FinalStorage(stored->value), object->GetClassType(), &symbol);
+}
+
 UserReturn Read(lua_State* L, Noesis::BaseObject const* object, FixedString name)
 {
     RequireUI(L);
@@ -71,24 +93,24 @@ UserReturn Read(lua_State* L, Noesis::BaseObject const* object, FixedString name
     } else if (prop->Property) {
         Noesis::ObjectHelpers::GetProperty(L, object, prop->Property);
     } else {
-        auto dependency = static_cast<Noesis::DependencyObject const*>(object);
-        auto stored = dependency->mValues.Find(prop->DepProperty);
-        if (stored == dependency->mValues.End() || !stored->value->flags.isInitialized) {
-            lua::push(L, nullptr);
-        } else {
-            if (name == FixedString("IsChecked") && IsA(object, "ToggleButton")) {
-                // The game stores ToggleButton.IsChecked as Nullable<bool>.
-                // Generic SE conversion does not support this dependency type.
-                auto value = bg3se::graph::ReadNullableBoolean(FinalStorage(stored->value));
-                if (value.has_value()) lua::push(L, *value);
-                else lua::push(L, nullptr);
-                return 2;
-            }
-            auto symbol = prop->DepProperty->GetName();
-            Noesis::StoredValueHelpers::PushValue(L, prop->DepProperty->GetType(),
-                FinalStorage(stored->value), object->GetClassType(), &symbol);
-        }
+        PushDependency(L, object, prop->DepProperty, name);
     }
+    return 2;
+}
+
+// An attached property is registered on the class that owns it, not on the element that carries
+// it: the row and column an ls:LSGrid gives each cell (LSGrid.Row, LSGrid.Column) are found
+// through the grid. Read(cell, "Row") cannot name them.
+UserReturn ReadAttached(lua_State* L, Noesis::BaseObject const* object, Noesis::BaseObject const* owner, FixedString name)
+{
+    RequireUI(L);
+    auto const& cls = Noesis::gClassCache.GetClass(owner->GetClassType());
+    auto prop = cls.Names.try_get(name);
+    bool found = prop && prop->DepProperty && Noesis::TypeHelpers::IsDescendantOf(object->GetClassType(),
+        Noesis::gStaticSymbols.TypeClasses.DependencyObject.Type);
+    lua::push(L, found);
+    if (!found) lua::push(L, nullptr);
+    else PushDependency(L, object, prop->DepProperty, name);
     return 2;
 }
 
@@ -559,6 +581,7 @@ void RegisterGraphLib()
     BEGIN_MODULE()
     MODULE_FUNCTION(GetRoot)
     MODULE_FUNCTION(Read)
+    MODULE_FUNCTION(ReadAttached)
     MODULE_FUNCTION(Children)
     MODULE_FUNCTION(Parent)
     MODULE_FUNCTION(Activate)

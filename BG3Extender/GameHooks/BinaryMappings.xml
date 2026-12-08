@@ -1119,6 +1119,269 @@
       <Target Type="Indirect" Offset="@destroy" Symbol="ecl__SpellTargetValidation__Destroy" />
     </Mapping>
 
+    <!-- The projectile preview step (FUN_141ee0b00 on bg3_dx11): the caster's level (FUN_141f6df70), the caster's physics scene object (FUN_140e2cc10, a plain lookup that takes no lock), the BaseTarget the step builds and the aimed position it asks of it (FUN_140f1b8e0). -->
+    <Mapping Name="ecl::SpellPreview::ProjectileLevelAndAim" AllowFail="true">
+      4d 8b 47 18 // mov r8, qword ptr [r15 + 0x18]
+      48 8b 5d a0 // mov rbx, qword ptr [rbp - 0x60]
+      48 8b d3 // mov rdx, rbx
+      49 8b ce // mov rcx, r14
+      @level e8 ?? ?? ?? ?? // call ecl__GetEntityLevel
+      48 89 45 50 // mov qword ptr [rbp + 0x50], rax
+      48 85 c0 // test rax, rax
+      0f 84 ?? ?? ?? ?? // je
+      48 8b 88 88 00 00 00 // mov rcx, qword ptr [rax + 0x88]
+      48 89 8d b0 00 00 00 // mov qword ptr [rbp + 0xb0], rcx
+      48 8b 80 80 00 00 00 // mov rax, qword ptr [rax + 0x80]
+      48 89 85 08 01 00 00 // mov qword ptr [rbp + 0x108], rax
+      48 8b 13 // mov rdx, qword ptr [rbx]
+      49 8b 0e // mov rcx, qword ptr [r14]
+      @physics e8 ?? ?? ?? ?? // call eoc__GetPhysicsScene
+      48 89 85 10 01 00 00 // mov qword ptr [rbp + 0x110], rax
+      48 8d 57 30 // lea rdx, [rdi + 0x30]
+      80 7f 60 00 // cmp byte ptr [rdi + 0x60], 0
+      48 0f 44 d7 // cmove rdx, rdi
+      48 8d 05 ?? ?? ?? ?? // lea rax, eoc__spell_cast__BaseTarget__VMT (mapped in ecl::SpellPreview::ValidateTarget)
+      48 89 85 60 03 00 00 // mov qword ptr [rbp + 0x360], rax
+      48 8b 4a 08 // mov rcx, qword ptr [rdx + 8]
+      48 89 8d 68 03 00 00 // mov qword ptr [rbp + 0x368], rcx
+      0f 10 42 10 // movups xmm0, xmmword ptr [rdx + 0x10]
+      0f 11 85 70 03 00 00 // movups xmmword ptr [rbp + 0x370], xmm0
+      0f 10 4a 20 // movups xmm1, xmmword ptr [rdx + 0x20]
+      0f 11 8d 80 03 00 00 // movups xmmword ptr [rbp + 0x380], xmm1
+      4c 8b 85 90 00 00 00 // mov r8, qword ptr [rbp + 0x90]
+      49 8b 40 48 // mov rax, qword ptr [r8 + 0x48]
+      41 8b 50 50 // mov edx, dword ptr [r8 + 0x50]
+      41 0f b6 48 54 // movzx ecx, byte ptr [r8 + 0x54]
+      41 0f 28 40 20 // movaps xmm0, xmmword ptr [r8 + 0x20]
+      66 0f 7f 85 50 02 00 00 // movdqa xmmword ptr [rbp + 0x250], xmm0
+      48 89 85 68 02 00 00 // mov qword ptr [rbp + 0x268], rax
+      89 95 70 02 00 00 // mov dword ptr [rbp + 0x270], edx
+      88 8d 74 02 00 00 // mov byte ptr [rbp + 0x274], cl
+      4d 8b 4f 18 // mov r9, qword ptr [r15 + 0x18]
+      4c 8d 85 50 02 00 00 // lea r8, [rbp + 0x250]
+      49 8b d6 // mov rdx, r14
+      48 8d 8d 38 01 00 00 // lea rcx, [rbp + 0x138]
+      e8 ?? ?? ?? ?? // call
+      c6 45 95 00 // mov byte ptr [rbp - 0x6b], 0
+      0f b7 45 94 // movzx eax, word ptr [rbp - 0x6c]
+      66 c1 e8 08 // shr ax, 8
+      44 0f b6 4d 94 // movzx r9d, byte ptr [rbp - 0x6c]
+      84 c0 // test al, al
+      b8 00 00 00 00 // mov eax, 0
+      44 0f 44 c8 // cmove r9d, eax
+      48 8d 85 38 01 00 00 // lea rax, [rbp + 0x138]
+      48 89 44 24 20 // mov qword ptr [rsp + 0x20], rax
+      4c 8d 85 60 03 00 00 // lea r8, [rbp + 0x360]
+      49 8b 16 // mov rdx, qword ptr [r14]
+      48 8d 4d b0 // lea rcx, [rbp - 0x50]
+      @aim e8 ?? ?? ?? ?? // call eoc__spell_cast__BaseTarget__GetTargetPosition
+      <Target Type="Indirect" Offset="@level" Symbol="ecl__GetEntityLevel" />
+      <Target Type="Indirect" Offset="@physics" Symbol="eoc__GetPhysicsScene" />
+      <Target Type="Indirect" Offset="@aim" Symbol="eoc__spell_cast__BaseTarget__GetTargetPosition" />
+    </Mapping>
+
+    <!-- The projectile preview step (FUN_141ee0b00 on bg3_dx11): the launch position: the planned cast spot or the caster's position, raised by 0.65 or 0.8 of the caster's height plus a stat (FUN_141f6b7b0). -->
+    <Mapping Name="ecl::SpellPreview::ProjectileLaunch" AllowFail="true">
+      48 8d 45 b0 // lea rax, [rbp - 0x50]
+      48 89 44 24 28 // mov qword ptr [rsp + 0x28], rax
+      4c 8b bd a8 05 00 00 // mov r15, qword ptr [rbp + 0x5a8]
+      4c 89 7c 24 20 // mov qword ptr [rsp + 0x20], r15
+      4c 8b 4d c8 // mov r9, qword ptr [rbp - 0x38]
+      4c 8d 85 50 02 00 00 // lea r8, [rbp + 0x250]
+      49 8b d6 // mov rdx, r14
+      48 8d 8d 60 03 00 00 // lea rcx, [rbp + 0x360]
+      @launch e8 ?? ?? ?? ?? // call ecl__SpellPreview__GetLaunchPosition
+      <Target Type="Indirect" Offset="@launch" Symbol="ecl__SpellPreview__GetLaunchPosition" />
+    </Mapping>
+
+    <!-- The projectile preview step (FUN_141ee0b00 on bg3_dx11): for IsJump spells, the caster's radius and size (FUN_141bd2590, FUN_141113960). -->
+    <Mapping Name="ecl::SpellPreview::ProjectileJumpRadius" AllowFail="true">
+      4c 8b 7d a0 // mov r15, qword ptr [rbp - 0x60]
+      49 8b d7 // mov rdx, r15
+      48 8b 7d 88 // mov rdi, qword ptr [rbp - 0x78]
+      48 8b cf // mov rcx, rdi
+      @radius e8 ?? ?? ?? ?? // call eoc__GetProjectileRadius
+      0f 28 f8 // movaps xmm7, xmm0
+      49 8b d7 // mov rdx, r15
+      48 8b cf // mov rcx, rdi
+      @size e8 ?? ?? ?? ?? // call eoc__GetObjectSize
+      <Target Type="Indirect" Offset="@radius" Symbol="eoc__GetProjectileRadius" />
+      <Target Type="Indirect" Offset="@size" Symbol="eoc__GetObjectSize" />
+    </Mapping>
+
+    <!-- The projectile preview step (FUN_141ee0b00 on bg3_dx11): the spell's trajectory names (FUN_141050b80) and their projectile templates (FUN_1410516c0). -->
+    <Mapping Name="ecl::SpellPreview::ProjectileTemplates" AllowFail="true">
+      48 8b 85 a8 00 00 00 // mov rax, qword ptr [rbp + 0xa8]
+      44 8b 48 04 // mov r9d, dword ptr [rax + 4]
+      44 8b 45 f8 // mov r8d, dword ptr [rbp - 8]
+      48 8d 55 00 // lea rdx, [rbp]
+      49 8b ca // mov rcx, r10
+      @trajectories e8 ?? ?? ?? ?? // call eoc__SpellPrototype__GetTrajectories
+      90 // nop 
+      83 7d 0c 00 // cmp dword ptr [rbp + 0xc], 0
+      75 2a // jne
+      33 d2 // xor edx, edx
+      48 8d 4d 00 // lea rcx, [rbp]
+      e8 ?? ?? ?? ?? // call
+      48 8b 5d 00 // mov rbx, qword ptr [rbp]
+      e8 ?? ?? ?? ?? // call
+      48 8b d3 // mov rdx, rbx
+      48 8b c8 // mov rcx, rax
+      e8 ?? ?? ?? ?? // call
+      90 // nop 
+      49 8d 44 24 24 // lea rax, [r12 + 0x24]
+      e9 ?? ?? ?? ?? // jmp
+      48 8b 55 c8 // mov rdx, qword ptr [rbp - 0x38]
+      48 81 c2 d8 02 00 00 // add rdx, 0x2d8
+      83 3a ff // cmp dword ptr [rdx], -1
+      0f 84 ?? ?? ?? ?? // je
+      48 8b 4b 68 // mov rcx, qword ptr [rbx + 0x68]
+      @template e8 ?? ?? ?? ?? // call eoc__TemplateBank__GetProjectileTemplate
+      <Target Type="Indirect" Offset="@trajectories" Symbol="eoc__SpellPrototype__GetTrajectories" />
+      <Target Type="Indirect" Offset="@template" Symbol="eoc__TemplateBank__GetProjectileTemplate" />
+    </Mapping>
+
+    <!-- The projectile preview step (FUN_141ee0b00 on bg3_dx11): the check that picks among several projectile templates (FUN_141f6bb70). -->
+    <Mapping Name="ecl::SpellPreview::ProjectileTemplateCheck" AllowFail="true">
+      48 89 4c 24 70 // mov qword ptr [rsp + 0x70], rcx
+      0f b6 4d 81 // movzx ecx, byte ptr [rbp - 0x7f]
+      88 4c 24 68 // mov byte ptr [rsp + 0x68], cl
+      f3 0f 11 7c 24 60 // movss dword ptr [rsp + 0x60], xmm7
+      48 89 44 24 50 // mov qword ptr [rsp + 0x50], rax
+      48 8b 45 c8 // mov rax, qword ptr [rbp - 0x38]
+      48 89 44 24 48 // mov qword ptr [rsp + 0x48], rax
+      48 8d 85 80 00 00 00 // lea rax, [rbp + 0x80]
+      48 89 44 24 40 // mov qword ptr [rsp + 0x40], rax
+      48 8d 45 20 // lea rax, [rbp + 0x20]
+      48 89 44 24 38 // mov qword ptr [rsp + 0x38], rax
+      4c 89 7c 24 30 // mov qword ptr [rsp + 0x30], r15
+      4c 89 74 24 28 // mov qword ptr [rsp + 0x28], r14
+      48 8b 45 a0 // mov rax, qword ptr [rbp - 0x60]
+      48 89 44 24 20 // mov qword ptr [rsp + 0x20], rax
+      4c 8b 4e 38 // mov r9, qword ptr [rsi + 0x38]
+      4c 8b 46 70 // mov r8, qword ptr [rsi + 0x70]
+      49 8b d5 // mov rdx, r13
+      49 8b cc // mov rcx, r12
+      @check e8 ?? ?? ?? ?? // call ecl__SpellPreview__CheckProjectileTemplate
+      <Target Type="Indirect" Offset="@check" Symbol="ecl__SpellPreview__CheckProjectileTemplate" />
+    </Mapping>
+
+    <!-- The projectile preview step (FUN_141ee0b00 on bg3_dx11): the aim adjusted for the 0.5 m tolerance (FUN_140ef8b60) and the segment query's +0x08 and +0x10 (FUN_1405e5380, FUN_141132710). -->
+    <Mapping Name="ecl::SpellPreview::ProjectileQuery" AllowFail="true">
+      48 8d 45 68 // lea rax, [rbp + 0x68]
+      48 89 44 24 28 // mov qword ptr [rsp + 0x28], rax
+      f3 44 0f 11 7c 24 20 // movss dword ptr [rsp + 0x20], xmm15
+      4c 8b 4d 10 // mov r9, qword ptr [rbp + 0x10]
+      4c 8b 45 18 // mov r8, qword ptr [rbp + 0x18]
+      48 8b 95 08 01 00 00 // mov rdx, qword ptr [rbp + 0x108]
+      48 8d 8d c0 01 00 00 // lea rcx, [rbp + 0x1c0]
+      @adjust e8 ?? ?? ?? ?? // call eoc__AdjustProjectileAim
+      f3 0f 10 75 68 // movss xmm6, dword ptr [rbp + 0x68]
+      f3 0f 59 f6 // mulss xmm6, xmm6
+      48 8b 45 d0 // mov rax, qword ptr [rbp - 0x30]
+      0f b6 80 6e 01 00 00 // movzx eax, byte ptr [rax + 0x16e]
+      88 45 94 // mov byte ptr [rbp - 0x6c], al
+      0f b6 4d 83 // movzx ecx, byte ptr [rbp - 0x7d]
+      80 e1 01 // and cl, 1
+      02 c9 // add cl, cl
+      24 01 // and al, 1
+      0a c8 // or cl, al
+      02 c9 // add cl, cl
+      41 0f b6 c7 // movzx eax, r15b
+      24 f0 // and al, 0xf0
+      44 0f b6 f9 // movzx r15d, cl
+      44 0a f8 // or r15b, al
+      44 88 7d 82 // mov byte ptr [rbp - 0x7e], r15b
+      48 8b 85 b0 00 00 00 // mov rax, qword ptr [rbp + 0xb0]
+      48 89 85 60 01 00 00 // mov qword ptr [rbp + 0x160], rax
+      48 8b 4d e8 // mov rcx, qword ptr [rbp - 0x18]
+      48 8b 49 70 // mov rcx, qword ptr [rcx + 0x70]
+      e8 ?? ?? ?? ?? // call eoc__GuidResources__GetFactionContainer (mapped in ecl::SpellPreview::ValidateTarget)
+      48 89 85 68 01 00 00 // mov qword ptr [rbp + 0x168], rax
+      48 8b 4d 88 // mov rcx, qword ptr [rbp - 0x78]
+      @singleton e8 ?? ?? ?? ?? // call eoc__ProjectileQuery__GetSingleton
+      <Target Type="Indirect" Offset="@adjust" Symbol="eoc__AdjustProjectileAim" />
+      <Target Type="Indirect" Offset="@singleton" Symbol="eoc__ProjectileQuery__GetSingleton" />
+    </Mapping>
+
+    <!-- The projectile preview step (FUN_141ee0b00 on bg3_dx11): the per-step callback of the arc (FUN_141eeac30, body FUN_141ee25c0), the copy and the move-or-free of its function object (FUN_141eeab70, FUN_140f0ed40), and the trajectory description of a projectile template (FUN_141153940). -->
+    <Mapping Name="ecl::SpellPreview::ProjectileStep" AllowFail="true">
+      48 89 85 70 02 00 00 // mov qword ptr [rbp + 0x270], rax
+      @callback 48 8d 05 ?? ?? ?? ?? // lea rax, ecl__SpellPreview__OnProjectileStep
+      48 89 85 58 02 00 00 // mov qword ptr [rbp + 0x258], rax
+      @copy 48 8d 05 ?? ?? ?? ?? // lea rax, ecl__SpellPreview__ProjectileStepCopy
+      48 89 85 60 02 00 00 // mov qword ptr [rbp + 0x260], rax
+      @move 48 8d 05 ?? ?? ?? ?? // lea rax, ecl__SpellPreview__ProjectileStepMoveOrFree
+      48 89 85 68 02 00 00 // mov qword ptr [rbp + 0x268], rax
+      48 8d 85 58 02 00 00 // lea rax, [rbp + 0x258]
+      48 89 85 50 02 00 00 // mov qword ptr [rbp + 0x250], rax
+      48 8b 55 d0 // mov rdx, qword ptr [rbp - 0x30]
+      48 8d 8d 90 03 00 00 // lea rcx, [rbp + 0x390]
+      @desc e8 ?? ?? ?? ?? // call eoc__ProjectileTrajectory__InitDescription
+      <Target Type="Indirect" Offset="@callback" Symbol="ecl__SpellPreview__OnProjectileStep" />
+      <Target Type="Indirect" Offset="@copy" Symbol="ecl__SpellPreview__ProjectileStepCopy" />
+      <Target Type="Indirect" Offset="@move" Symbol="ecl__SpellPreview__ProjectileStepMoveOrFree" />
+      <Target Type="Indirect" Offset="@desc" Symbol="eoc__ProjectileTrajectory__InitDescription" />
+    </Mapping>
+
+    <!-- The projectile preview step (FUN_141ee0b00 on bg3_dx11): the end-of-flight test: a chasm near the aim (FUN_140efb500) and the AI tile flags at the end (FUN_140e32bd0). -->
+    <Mapping Name="ecl::SpellPreview::ProjectileChasm" AllowFail="true">
+      49 8d 54 24 68 // lea rdx, [r12 + 0x68]
+      48 8b 45 50 // mov rax, qword ptr [rbp + 0x50]
+      48 8b 88 80 00 00 00 // mov rcx, qword ptr [rax + 0x80]
+      @chasm e8 ?? ?? ?? ?? // call eoc__AiGrid__IsNearChasm
+      84 c0 // test al, al
+      74 28 // je
+      4d 8d 84 24 84 00 00 00 // lea r8, [r12 + 0x84]
+      48 8d 55 70 // lea rdx, [rbp + 0x70]
+      48 8b 45 50 // mov rax, qword ptr [rbp + 0x50]
+      48 8b 88 80 00 00 00 // mov rcx, qword ptr [rax + 0x80]
+      @tile e8 ?? ?? ?? ?? // call eoc__AiGrid__GetTileFlags
+      48 8b 08 // mov rcx, qword ptr [rax]
+      48 c1 e9 36 // shr rcx, 0x36
+      f6 c1 01 // test cl, 1
+      75 06 // jne
+      <Target Type="Indirect" Offset="@chasm" Symbol="eoc__AiGrid__IsNearChasm" />
+      <Target Type="Indirect" Offset="@tile" Symbol="eoc__AiGrid__GetTileFlags" />
+    </Mapping>
+
+    <!-- The projectile preview step (FUN_141ee0b00 on bg3_dx11): whether the entity the flight hit counts as a blocker (FUN_140ab3d70, FUN_141b4f200). -->
+    <Mapping Name="ecl::SpellPreview::ProjectileBlocker" AllowFail="true">
+      48 8d 55 e0 // lea rdx, [rbp - 0x20]
+      48 8b 8f 08 02 00 00 // mov rcx, qword ptr [rdi + 0x208]
+      e8 ?? ?? ?? ?? // call
+      84 c0 // test al, al
+      74 3a // je
+      48 8d 55 e0 // lea rdx, [rbp - 0x20]
+      48 8b cf // mov rcx, rdi
+      @blockable e8 ?? ?? ?? ?? // call eoc__CanBlockProjectiles
+      88 5d 80 // mov byte ptr [rbp - 0x80], bl
+      44 0f b6 c0 // movzx r8d, al
+      48 8d 55 e0 // lea rdx, [rbp - 0x20]
+      49 8b cc // mov rcx, r12
+      @blocker e8 ?? ?? ?? ?? // call eoc__IsProjectileBlocker
+      <Target Type="Indirect" Offset="@blockable" Symbol="eoc__CanBlockProjectiles" />
+      <Target Type="Indirect" Offset="@blocker" Symbol="eoc__IsProjectileBlocker" />
+    </Mapping>
+
+    <!-- The trajectory object a projectile path check builds on its stack (FUN_141f5b7f0); slot 0 destroys, 1 initialises, 3 samples with a callback. -->
+    <Mapping Name="eoc::ProjectileTrajectory::VMT" AllowFail="true">
+      @vmt 48 8d 05 ?? ?? ?? ?? // lea rax, eoc__ProjectileTrajectory__VMT
+      48 89 45 b0 // mov qword ptr [rbp - 0x50], rax
+      33 c9 // xor ecx, ecx
+      48 89 4d b8 // mov qword ptr [rbp - 0x48], rcx
+      0f 57 c0 // xorps xmm0, xmm0
+      0f 11 45 c0 // movups xmmword ptr [rbp - 0x40], xmm0
+      48 89 4d c0 // mov qword ptr [rbp - 0x40], rcx
+      48 89 4d c8 // mov qword ptr [rbp - 0x38], rcx
+      48 89 4d d0 // mov qword ptr [rbp - 0x30], rcx
+      44 8d 41 0a // lea r8d, [rcx + 0xa]
+      48 8b 95 80 01 00 00 // mov rdx, qword ptr [rbp + 0x180]
+      48 8d 4d b0 // lea rcx, [rbp - 0x50]
+      e8 ?? ?? ?? ?? // call
+      <Target Type="Indirect" Offset="@vmt" Symbol="eoc__ProjectileTrajectory__VMT" />
+    </Mapping>
+
     <Mapping Name="eoc::StatusPrototype::Init">
       41 c7 46 04 11 00 00 00 // mov     dword ptr [r14+4], 11h
       41 b0 01 // mov     r8b, 1

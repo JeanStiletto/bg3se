@@ -177,6 +177,26 @@ namespace bg3se
         SYM_OFF(eoc__GuidResources__GetLevelMapValues);
         SYM_OFF(eoc__GuidResources__GetItemWallTemplates);
         SYM_OFF(eoc__GuidResources__GetFactionContainer);
+        SYM_OFF(ecl__GetEntityLevel);
+        SYM_OFF(eoc__GetPhysicsScene);
+        SYM_OFF(eoc__spell_cast__BaseTarget__GetTargetPosition);
+        SYM_OFF(ecl__SpellPreview__GetLaunchPosition);
+        SYM_OFF(eoc__GetProjectileRadius);
+        SYM_OFF(eoc__GetObjectSize);
+        SYM_OFF(eoc__SpellPrototype__GetTrajectories);
+        SYM_OFF(eoc__TemplateBank__GetProjectileTemplate);
+        SYM_OFF(ecl__SpellPreview__CheckProjectileTemplate);
+        SYM_OFF(eoc__AdjustProjectileAim);
+        SYM_OFF(eoc__ProjectileQuery__GetSingleton);
+        SYM_OFF(eoc__ProjectileTrajectory__InitDescription);
+        SYM_OFF(eoc__ProjectileTrajectory__VMT);
+        SYM_OFF(ecl__SpellPreview__OnProjectileStep);
+        SYM_OFF(ecl__SpellPreview__ProjectileStepCopy);
+        SYM_OFF(ecl__SpellPreview__ProjectileStepMoveOrFree);
+        SYM_OFF(eoc__AiGrid__IsNearChasm);
+        SYM_OFF(eoc__AiGrid__GetTileFlags);
+        SYM_OFF(eoc__CanBlockProjectiles);
+        SYM_OFF(eoc__IsProjectileBlocker);
 
         SYM_OFF(eoc__BoostPrototypeManager);
 

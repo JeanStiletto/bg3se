@@ -181,7 +181,7 @@ static char const* BuildHover(lua_State* L,PlayerPickingHelper* picking,glm::vec
         helpers->GetRawComponent(*target,ExtComponentType::Death)!=nullptr));
     return nullptr;
 }
-// Shared by the spell checks below (GetHitChance, ValidateFrom).
+// Shared by the spell checks below (GetHitChance, ValidateFrom, ProjectilePathFrom).
 struct NeededSymbol { void const* Symbol; char const* Name; };
 // The name of the first symbol a check needs that the mappings left null, or nullptr.
 static char const* MissingSymbol(std::initializer_list<NeededSymbol> needed) {
@@ -245,6 +245,12 @@ static std::array<void*,5> WorldView(void* world) {
 // The part of the EoC client that the roll evaluation and the target validator take as their
 // client data (+0x1D0).
 static void* ClientData(void* client) { return (uint8_t*)client+0x1D0; }
+// An entity handle the game would look at: its type part (the top ten bits) in range, and not
+// the null handle.
+static bool IsUsableHandle(uint64_t handle) {
+    constexpr unsigned TypeShift=54; constexpr uint64_t MaxType=0x40;
+    return (handle>>TypeShift)<=MaxType && handle!=EntityHandle{}.Handle;
+}
 // The caster's live cast (IsCastingComponent) and its state, when that cast is of spellId; else
 // nullptr, as a cast of another spell is not this one's.
 static bg3se::ecl::spell_cast::StateComponent* CastOfSpell(lua_State* L,EntityHandle caster,FixedString const& spellId,EntityHandle* cast) {
@@ -466,6 +472,278 @@ UserReturn ValidateFrom(lua_State* L,EntityHandle caster,FixedString spellId,bg3
     lua::setfield(L,"CastEntity",cast.Has);
     return 1;
 }
+// The level an entity stands in, by the game's own lookup (FUN_141f6df70) in the spell preview
+// system's level table, as the projectile step does. The lookup divides by the table's bucket
+// count (+0x98) and cannot be caught when it is zero, so an empty table is refused here.
+// Returns the level, or nil and the reason: "no spell preview system", "level table is empty",
+// or the caller's notFound.
+static uint8_t* EntityLevel(lua_State* L,void** view,uint64_t const* handle,char const* notFound,char const** reason) {
+    auto preview=State::FromLua(L)->GetEntitySystemHelpers().GetSystem<ecl::spell_preview::PreviewSystem>();
+    if(!preview) { *reason="no spell preview system"; return nullptr; }
+    auto table=(uint8_t const*)preview->LevelManager;
+    if(!table||!Readable(table+0x98,4)||*reinterpret_cast<uint32_t const*>(table+0x98)==0) { *reason="level table is empty"; return nullptr; }
+    using LevelProc=uint8_t* (void* view,uint64_t const* entity,void* levelManager);
+    auto level=((LevelProc*)GetStaticSymbols().ecl__GetEntityLevel)(view,handle,preview->LevelManager);
+    if(!level) *reason=notFound;
+    return level;
+}
+// The game's own check of a projectile's flight, as the client's projectile preview makes it
+// for the current target (FUN_141ee0b00 on bg3_dx11, the step that sets "Path is interrupted!"),
+// but from a standing position of the caller's choice; without one, from the caster's position.
+// The step's own calls are made in its order with the members of the preview system it passes:
+// the caster's level and its physics scene object; the aimed position from a BaseTarget; the launch
+// position from a planned cast spot (the step's TargetingComponent.field_154, here the given
+// position, raised by 0.65 or 0.8 of the caster's height plus the spell's stat as the step
+// does); the spell's trajectories and their projectile template (the template check that picks
+// among several is called only when there are several); the aim adjusted for the 0.5 m
+// tolerance; the segment query; then the arc, sampled by the game's trajectory object with the
+// step's own per-step callback (the sweep, the pass-through re-run, the roof check); then the
+// step's "interrupted" test, its target test and its blocker test. Nothing the step draws or
+// spawns is done, and nothing is written to the game. Not reproduced: projectile chains (the
+// preview's per-target entity list, which can override the trajectory of a later projectile);
+// throw, jump and strike spells (only SpellType Projectile is accepted); templates without a
+// collision path (trajectory kind 2). Liveness is the extender's IsValid and the target's
+// presence its TransformComponent, where the step calls the game's own checks.
+// target is an entity handle or a vec3 ground position. Returns a table {Interrupted,
+// BlockedByRoof, ReachesTarget, Launch, Aim, End, Blocker, Hit, Template}: End is where the
+// flight ends (the hit point, or the end of the arc), Blocker the entity the step counts as
+// blocking (the entity the component reader lists in Blockers), Hit any entity the flight hit.
+// Or nil and the reason: "missing symbol <name>", "no world", "no spell preview system",
+// "caster is not a live entity", "target is not a live entity", "target must be an entity or a
+// position", "invalid target position", "invalid position", "caster has no transform",
+// "no spell <name>", "spell type <n> is not Projectile", "level table is empty", "caster has no level",
+// "target has no position", "no trajectory for the spell", "no projectile template for the
+// spell", "projectile template has no collision path".
+UserReturn ProjectilePathFrom(lua_State* L,EntityHandle caster,FixedString spellId,bg3se::lua::AnyRef target,std::optional<glm::vec3> position) {
+    graph::RequireUpdate(L);
+    auto fail=[L](STDString const& reason) { lua::push(L,nullptr); lua::push(L,reason); return 2; };
+    auto const& sym=GetStaticSymbols();
+    if(auto missing=MissingSymbol({
+        {sym.ecl__GetEntityLevel,"ecl::GetEntityLevel"},{sym.eoc__GetPhysicsScene,"eoc::GetPhysicsScene"},
+        {sym.eoc__spell_cast__BaseTarget__VMT,"eoc::spell_cast::BaseTarget::VMT"},
+        {sym.eoc__spell_cast__BaseTarget__GetTargetPosition,"eoc::spell_cast::BaseTarget::GetTargetPosition"},
+        {sym.ecl__SpellPreview__GetLaunchPosition,"ecl::SpellPreview::GetLaunchPosition"},
+        {sym.eoc__SpellPrototype__GetSpellType,"eoc::SpellPrototype::GetSpellType"},
+        {sym.eoc__GetProjectileRadius,"eoc::GetProjectileRadius"},{sym.eoc__GetObjectSize,"eoc::GetObjectSize"},
+        {sym.eoc__SpellPrototype__GetTrajectories,"eoc::SpellPrototype::GetTrajectories"},
+        {sym.eoc__TemplateBank__GetProjectileTemplate,"eoc::TemplateBank::GetProjectileTemplate"},
+        {sym.ecl__SpellPreview__CheckProjectileTemplate,"ecl::SpellPreview::CheckProjectileTemplate"},
+        {sym.eoc__AdjustProjectileAim,"eoc::AdjustProjectileAim"},
+        {sym.eoc__GuidResources__GetFactionContainer,"eoc::GuidResources::GetFactionContainer"},
+        {sym.eoc__ProjectileQuery__GetSingleton,"eoc::ProjectileQuery::GetSingleton"},
+        {sym.eoc__ProjectileTrajectory__InitDescription,"eoc::ProjectileTrajectory::InitDescription"},
+        {sym.eoc__ProjectileTrajectory__VMT,"eoc::ProjectileTrajectory::VMT"},
+        {sym.ecl__SpellPreview__OnProjectileStep,"ecl::SpellPreview::OnProjectileStep"},
+        {sym.ecl__SpellPreview__ProjectileStepCopy,"ecl::SpellPreview::ProjectileStepCopy"},
+        {sym.ecl__SpellPreview__ProjectileStepMoveOrFree,"ecl::SpellPreview::ProjectileStepMoveOrFree"},
+        {sym.eoc__AiGrid__IsNearChasm,"eoc::AiGrid::IsNearChasm"},{sym.eoc__AiGrid__GetTileFlags,"eoc::AiGrid::GetTileFlags"},
+        {sym.eoc__CanBlockProjectiles,"eoc::CanBlockProjectiles"},{sym.eoc__IsProjectileBlocker,"eoc::IsProjectileBlocker"},
+        {sym.eoc__SpellPrototypeManager,"eoc::SpellPrototypeManager"}})) return fail(STDString("missing symbol ")+missing);
+    auto helpers=&State::FromLua(L)->GetEntitySystemHelpers();
+    auto world=helpers->GetEntityWorld();
+    if(!world) return fail("no world");
+    auto preview=helpers->GetSystem<ecl::spell_preview::PreviewSystem>();
+    if(!preview) return fail("no spell preview system");
+    if(!world->IsValid(caster)) return fail("caster is not a live entity");
+
+    uint64_t const none=EntityHandle{}.Handle;
+    auto live=[&](uint64_t handle) { return IsUsableHandle(handle) && world->IsValid(EntityHandle{handle}); };
+
+    GameTarget aimTarget;
+    if(auto reason=ParseTarget(L,target.Index,aimTarget)) return fail(reason);
+    glm::vec3 standing;
+    if(auto reason=PositionOrOwn(L,caster,position,"invalid position",standing)) return fail(reason);
+
+    auto proto=FindSpellPrototype(spellId);
+    if(!proto) return fail(STDString("no spell ")+spellId.GetString());
+    using SpellTypeProc=uint8_t (int32_t type);
+    uint8_t spellType=((SpellTypeProc*)sym.eoc__SpellPrototype__GetSpellType)((int32_t)proto->SpellTypeId);
+    if(spellType!=(uint8_t)SpellType::Projectile) return fail(STDString("spell type ")+std::to_string(spellType).c_str()+" is not Projectile");
+    bool jump=((uint64_t)proto->SpellFlags&(uint64_t)bg3se::SpellFlags::IsJump)!=0;
+
+    auto view=WorldView(world);
+    uint64_t casterHandle=caster.Handle;
+
+    using PhysicsProc=void* (void* world,uint64_t caster);
+    char const* noLevel=nullptr;
+    auto level=EntityLevel(L,view.data(),&casterHandle,"caster has no level",&noLevel);
+    if(!level) return fail(noLevel);
+    void* aiGrid=*(void**)(level+0x80);
+    void* sweepGrid=*(void**)(level+0x88);
+    // A plain lookup of the caster's entry in the world's storage (+0x210); it takes no lock. The
+    // sampler counts its own use of the object (+0x7A) around the arc and gives it back.
+    void* physics=((PhysicsProc*)sym.eoc__GetPhysicsScene)(world,casterHandle);
+
+    // The aim on an entity as the game takes it for a projectile: with the spell type, the lookup
+    // (FUN_140f1b6d0) reads the target's physics body for types 3 and 11, not its feet. The step
+    // itself passes no type, as its target already carries the point the targeting stored.
+    using AimProc=glm::vec3* (glm::vec3* out,void* world,GameTarget const* target,uint8_t spellType,glm::vec3 const* fallback);
+    glm::vec3 aim;
+    ((AimProc*)sym.eoc__spell_cast__BaseTarget__GetTargetPosition)(&aim,world,&aimTarget,spellType,nullptr);
+    if(IsNoPosition(aim)) return fail("target has no position");
+    // The target the step checks the flight against: the target itself, as no proxy is set here.
+    uint64_t targetHandle=aimTarget.Target;
+
+    // The preview's entry, which the step and its callback work in; the step starts it with
+    // field_9 set and the verdicts clear. Its sets and arrays stay empty: the callback writes only
+    // the positions.
+    ecl::spell_preview::ProjectilePathEntry entry{};
+    entry.field_9=true;
+    // The launch from a planned spot: an ecl::spell_cast::TargetingComponent with only field_154
+    // set, and the cast state's caster.
+    using SpellCastTargeting=ecl::spell_cast::TargetingComponent;
+    static_assert(offsetof(SpellCastTargeting,field_154)==0x154,"TargetingComponent.field_154 where the launch reads it");
+    alignas(16) uint8_t targeting[sizeof(SpellCastTargeting)]{};
+    new(targeting+offsetof(SpellCastTargeting,field_154)) std::optional<glm::vec3>(standing);
+    uint64_t row[7]={(uint64_t)targeting,0,(uint64_t)&casterHandle,0,0,casterHandle,0};
+    using LaunchProc=void* (void* out,void* view,uint64_t const* row,bg3se::stats::SpellPrototype* spell,uint8_t const* spellType,glm::vec3 const* aim);
+    alignas(16) uint8_t launchOut[0x20]{};
+    ((LaunchProc*)sym.ecl__SpellPreview__GetLaunchPosition)(launchOut,view.data(),row,proto,&spellType,&aim);
+    entry.LaunchPosition=*reinterpret_cast<glm::vec3 const*>(launchOut);
+    entry.LaunchBasePosition=*reinterpret_cast<glm::vec3 const*>(launchOut+sizeof(glm::vec3));
+    entry.AimPosition=aim;
+    auto& launch=entry.LaunchPosition;
+
+    float radius=0.0f; uint8_t size=0;
+    if(jump) {
+        using RadiusProc=float (void* view,uint64_t const* entity);
+        using SizeProc=uint8_t (void* view,uint64_t const* entity);
+        radius=((RadiusProc*)sym.eoc__GetProjectileRadius)(view.data(),&casterHandle);
+        size=((SizeProc*)sym.eoc__GetObjectSize)(view.data(),&casterHandle);
+    }
+
+    // The spell's trajectory names for the first target and the first projectile, then the template.
+    using TrajectoriesProc=void* (bg3se::stats::SpellPrototype* spell,Array<FixedString>* out,int32_t targetIndex,int32_t targetCount,
+        int32_t projectileIndex,glm::vec3 const* launchBase,glm::vec3 const* aim,void* rules);
+    using TemplateProc=uint8_t* (void* bank,FixedString const* name);
+    using CheckProc=bool (void* view,void* level,void* source,void* context,uint64_t const* caster,glm::vec3 const* launch,
+        glm::vec3 const* aim,uint64_t* target,uint64_t* target2,bg3se::stats::SpellPrototype* spell,uint8_t* projectileTemplate,
+        void* unused,float radius,uint8_t size,OptionalPosition const* launchHint);
+    Array<FixedString> names;
+    ((TrajectoriesProc*)sym.eoc__SpellPrototype__GetTrajectories)(proto,&names,0,1,0,
+        &entry.LaunchBasePosition,&entry.AimPosition,preview->TrajectoryRules);
+    if(names.empty()) return fail("no trajectory for the spell");
+    uint8_t* projectileTemplate=nullptr;
+    FixedString templateName;
+    uint64_t target2=none;
+    struct Candidate { FixedString Name; uint8_t* Template; };
+    Array<Candidate> candidates;
+    for(auto const& name:names)
+        if(auto found=((TemplateProc*)sym.eoc__TemplateBank__GetProjectileTemplate)(preview->TemplateBank,&name)) candidates.push_back({name,found});
+    for(auto const& candidate:candidates) {
+        projectileTemplate=candidate.Template; templateName=candidate.Name;
+        if(candidates.size()<2) break;
+        OptionalPosition hint{launch,false};
+        if(((CheckProc*)sym.ecl__SpellPreview__CheckProjectileTemplate)(view.data(),level,preview->ProjectileQuerySource,
+            preview->ProjectileQueryContext,&casterHandle,&launch,&aim,&targetHandle,&target2,proto,candidate.Template,nullptr,
+            radius,size,&hint)) break;
+    }
+    if(!projectileTemplate) return fail("no projectile template for the spell");
+    if(projectileTemplate[0x172]==2) return fail("projectile template has no collision path");
+
+    using AdjustProc=glm::vec3* (glm::vec3* out,void* grid,glm::vec3 const* launch,glm::vec3 const* aim,float tolerance,float* radius);
+    glm::vec3 adjustedAim; float tolerance=0.5f;
+    ((AdjustProc*)sym.eoc__AdjustProjectileAim)(&adjustedAim,aiGrid,&launch,&aim,0.5f,&tolerance);
+
+    // The segment query the step's callback sweeps each step with.
+    struct SegmentQuery {
+        void* Grid; void* Source; void* Singleton; void* Context;
+        glm::vec3 From; glm::vec3 To;
+        uint64_t Caster; uint64_t Target; uint64_t Target2;
+        uint8_t Flags; uint8_t Size; uint8_t pad_52[2]; float Radius; uint8_t Jump; uint8_t Always; uint8_t pad_5a[6];
+    };
+    static_assert(offsetof(SegmentQuery,From)==0x20 && offsetof(SegmentQuery,Caster)==0x38 && offsetof(SegmentQuery,Flags)==0x50
+        && offsetof(SegmentQuery,Radius)==0x54 && offsetof(SegmentQuery,Jump)==0x58 && sizeof(SegmentQuery)==0x60,"segment query layout");
+    using ResolveProc=void* (void* source);
+    using SingletonProc=void* (void* view);
+    uint8_t flags=(uint8_t)(((((uint8_t)jump&1)<<1)|(projectileTemplate[0x16e]&1))<<1);
+    float const unset=3.4028235e38f;
+    SegmentQuery query{sweepGrid,((ResolveProc*)sym.eoc__GuidResources__GetFactionContainer)(preview->ProjectileQuerySource),
+        ((SingletonProc*)sym.eoc__ProjectileQuery__GetSingleton)(view.data()),preview->ProjectileQueryContext,
+        {unset,unset,unset},{unset,unset,unset},casterHandle,targetHandle,target2,flags,size,{0,0},radius,(uint8_t)jump,1,{}};
+
+    // The step callback's captures, in the step's order.
+    uint8_t jumpFlag=jump?1:0, hit=0, noCollision=0, roof=0, passed=0;
+    uint16_t passThroughByte=projectileTemplate[0x16e];
+    uint64_t hitEntity=none, passedEntity=none;
+    float hitTime=0.0f;
+    entry.EndPosition=launch;
+    void* captures[15]={&entry,&jumpFlag,&query,&adjustedAim,&hit,&noCollision,&hitEntity,&passThroughByte,&casterHandle,&roof,
+        &sweepGrid,view.data(),&passedEntity,&passed,&hitTime};
+    // The function object the step builds: its table points at its own Invoke, Copy and
+    // MoveOrFree, and the captures are on the game heap, which MoveOrFree with no destination frees.
+    struct GameFunction { void** Table; void* Invoke; void* Copy; void* MoveOrFree; void** Captures; uint64_t Storage[3]; };
+    static_assert(offsetof(GameFunction,Captures)==0x20 && sizeof(GameFunction)==0x40,"function layout");
+    GameFunction step{nullptr,sym.ecl__SpellPreview__OnProjectileStep,sym.ecl__SpellPreview__ProjectileStepCopy,
+        sym.ecl__SpellPreview__ProjectileStepMoveOrFree,static_cast<void**>(GameAllocRaw(sizeof(captures))),{}};
+    memcpy(step.Captures,captures,sizeof(captures));
+    step.Table=&step.Invoke;
+    using MoveOrFreeProc=void* (void** table,void** self,void** destination);
+
+    // The trajectory description of the template, and the game's trajectory object sampling the arc.
+    using DescriptionProc=void* (void* description,uint8_t* projectileTemplate);
+    alignas(16) uint8_t description[0x60]{};
+    ((DescriptionProc*)sym.eoc__ProjectileTrajectory__InitDescription)(description,projectileTemplate);
+    struct Trajectory { void* VMT; void* Math; void* Points; uint32_t Capacity; uint32_t Size; uint64_t SampleCount; };
+    static_assert(offsetof(Trajectory,Points)==0x10 && offsetof(Trajectory,SampleCount)==0x20,"trajectory layout");
+    Trajectory trajectory{sym.eoc__ProjectileTrajectory__VMT,nullptr,nullptr,0,0,0};
+    auto slots=reinterpret_cast<void* const*>(sym.eoc__ProjectileTrajectory__VMT);
+    using DestroyProc=void* (Trajectory* self,uint32_t flags);
+    using InitProc=void* (Trajectory* self,void* description,uint64_t sampleCount);
+    using SampleProc=void (Trajectory* self,glm::vec3 const* from,glm::vec3 const* to,void* physics,GameFunction* step,float maxTime);
+    ((InitProc*)slots[1])(&trajectory,description,10);
+    ((SampleProc*)slots[3])(&trajectory,&launch,&aim,physics,&step,1.0f);
+    ((DestroyProc*)slots[0])(&trajectory,0);
+    ((MoveOrFreeProc*)step.MoveOrFree)(step.Table,step.Table,nullptr);
+    // The description's cleanup, as the game's own checks release it (FUN_141f5cd00).
+    if(description[0x4C]==2) {
+        auto id=*reinterpret_cast<uint32_t const*>(description+0x44);
+        if(id!=0xFFFFFFFF) FixedString::StaticDecRef(id);
+    }
+
+    // The step's verdict.
+    auto& end=entry.EndPosition;
+    entry.BlockedByRoof=entry.BlockedByRoof||roof;
+    entry.PathInterrupted=entry.PathInterrupted||entry.BlockedByRoof;
+    if(!entry.PathInterrupted) {
+        bool atTarget=live(targetHandle)&&hitEntity==targetHandle;
+        if(!atTarget) {
+            glm::vec3 d=aim-end;
+            if(d.x*d.x+d.y*d.y+d.z*d.z>tolerance*tolerance) {
+                using ChasmProc=bool (void* grid,glm::vec3 const* position);
+                using TileProc=uint64_t* (void* grid,uint64_t* flags,glm::vec3 const* position);
+                if(!((ChasmProc*)sym.eoc__AiGrid__IsNearChasm)(aiGrid,&aim)) entry.PathInterrupted=true;
+                else {
+                    uint64_t tile=0;
+                    auto tileFlags=((TileProc*)sym.eoc__AiGrid__GetTileFlags)(aiGrid,&tile,&end);
+                    if(((*tileFlags>>54)&1)==0) entry.PathInterrupted=true;
+                }
+            }
+        }
+    }
+    uint64_t reached=passed?passedEntity:(hit?hitEntity:targetHandle);
+    if(live(reached)&&!helpers->GetComponent<bg3se::TransformComponent>(EntityHandle{reached})) reached=none;
+    uint64_t blocker=none;
+    if(live(targetHandle)&&reached==targetHandle) entry.ReachesTarget=true;
+    else if(live(hitEntity)) {
+        using BlockableProc=uint8_t (void* world,uint64_t const* entity);
+        using BlockerProc=bool (void* view,uint64_t const* entity,uint8_t blockable);
+        auto blockable=((BlockableProc*)sym.eoc__CanBlockProjectiles)(world,&hitEntity);
+        if(((BlockerProc*)sym.eoc__IsProjectileBlocker)(view.data(),&hitEntity,blockable)) blocker=hitEntity;
+    }
+
+    lua_createtable(L,0,9);
+    lua::setfield(L,"Interrupted",entry.PathInterrupted);
+    lua::setfield(L,"BlockedByRoof",entry.BlockedByRoof);
+    lua::setfield(L,"ReachesTarget",entry.ReachesTarget);
+    lua::setfield(L,"Launch",launch);
+    lua::setfield(L,"Aim",aim);
+    lua::setfield(L,"End",end);
+    if(blocker!=none) lua::setfield(L,"Blocker",EntityHandle{blocker});
+    if(IsUsableHandle(hitEntity)) lua::setfield(L,"Hit",EntityHandle{hitEntity});
+    lua::setfield(L,"Template",templateName);
+    return 1;
+}
 // Prepare a world target through vanilla task priority functions, then use the
 // controller's native task installation routine. Its next normal update calls
 // Enter/Update on the selected task. No OS pointer, synthetic click or placement.
@@ -615,6 +893,7 @@ void RegisterNavigationLib() {
     MODULE_FUNCTION(WriteHover)
     MODULE_FUNCTION(GetHitChance)
     MODULE_FUNCTION(ValidateFrom)
+    MODULE_FUNCTION(ProjectilePathFrom)
     END_MODULE()
 }
 END_NS()

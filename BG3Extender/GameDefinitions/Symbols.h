@@ -90,6 +90,28 @@ struct StaticSymbols : Noncopyable<StaticSymbols>
     void* eoc__GuidResources__GetItemWallTemplates{ nullptr };
     void* eoc__GuidResources__GetFactionContainer{ nullptr };
 
+    // The projectile preview's flight check (ecl::SpellPreview::Projectile* in BinaryMappings.xml).
+    void* ecl__GetEntityLevel{ nullptr };
+    void* eoc__GetPhysicsScene{ nullptr };
+    void* eoc__spell_cast__BaseTarget__GetTargetPosition{ nullptr };
+    void* ecl__SpellPreview__GetLaunchPosition{ nullptr };
+    void* eoc__GetProjectileRadius{ nullptr };
+    void* eoc__GetObjectSize{ nullptr };
+    void* eoc__SpellPrototype__GetTrajectories{ nullptr };
+    void* eoc__TemplateBank__GetProjectileTemplate{ nullptr };
+    void* ecl__SpellPreview__CheckProjectileTemplate{ nullptr };
+    void* eoc__AdjustProjectileAim{ nullptr };
+    void* eoc__ProjectileQuery__GetSingleton{ nullptr };
+    void* eoc__ProjectileTrajectory__InitDescription{ nullptr };
+    void* eoc__ProjectileTrajectory__VMT{ nullptr };
+    void* ecl__SpellPreview__OnProjectileStep{ nullptr };
+    void* ecl__SpellPreview__ProjectileStepCopy{ nullptr };
+    void* ecl__SpellPreview__ProjectileStepMoveOrFree{ nullptr };
+    void* eoc__AiGrid__IsNearChasm{ nullptr };
+    void* eoc__AiGrid__GetTileFlags{ nullptr };
+    void* eoc__CanBlockProjectiles{ nullptr };
+    void* eoc__IsProjectileBlocker{ nullptr };
+
     stats::StatusPrototypeManager** eoc__StatusPrototypeManager{ nullptr };
     stats::StatusPrototype__InitProc* eoc__StatusPrototype__Init{ nullptr };
 

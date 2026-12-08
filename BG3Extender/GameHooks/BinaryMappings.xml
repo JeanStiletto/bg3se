@@ -1033,6 +1033,92 @@
       <Target Type="Indirect" Offset="@hitdestroy" Symbol="eoc__HitDesc__Destroy" />
     </Mapping>
 
+    <!-- The projectile preview's call of the client target validator (FUN_141f6be00): the
+         BaseTarget vtable it builds the target with, the four GuidResourceManager singletons it
+         passes, and the validator. -->
+    <Mapping Name="ecl::SpellPreview::ValidateTarget" AllowFail="true">
+      @basetarget 48 8d 05 ?? ?? ?? ?? // lea     rax, eoc__spell_cast__BaseTarget__VMT
+      48 89 85 90 00 00 00 // mov     [rbp+90h], rax
+      49 8b 06 // mov     rax, [r14]; entry.Target
+      48 89 85 98 00 00 00 // mov     [rbp+98h], rax
+      0f 10 45 f0 // movups  xmm0, [rbp-10h]
+      0f 11 85 a0 00 00 00 // movups  [rbp+0A0h], xmm0
+      0f 10 4d 90 // movups  xmm1, [rbp-70h]
+      f2 0f 10 ca // movsd   xmm1, xmm2
+      0f 11 4d 90 // movups  [rbp-70h], xmm1
+      0f 11 8d b0 00 00 00 // movups  [rbp+0B0h], xmm1
+      48 8b 7d a0 // mov     rdi, [rbp-60h]; GuidResourceManager
+      48 8b cf // mov     rcx, rdi
+      @faction e8 ?? ?? ?? ?? // call    GetFactionContainer
+      48 8b d8 // mov     rbx, rax
+      48 8b cf // mov     rcx, rdi
+      @itemwall e8 ?? ?? ?? ?? // call    GetItemWallTemplatesManager
+      4c 8b c8 // mov     r9, rax
+      48 8b cf // mov     rcx, rdi
+      @levelmap e8 ?? ?? ?? ?? // call    GetLevelMapValues
+      48 8d b8 a8 00 00 00 // lea     rdi, [rax+0A8h]
+      48 8b 4d a0 // mov     rcx, [rbp-60h]
+      @classdesc e8 ?? ?? ?? ?? // call    GetClassDescriptions
+      f2 41 0f 10 4e 50 // movsd   xmm1, qword ptr [r14+50h]; entry launch position
+      41 8b 4e 58 // mov     ecx, [r14+58h]
+      89 4d 98 // mov     [rbp-68h], ecx
+      c6 45 9c 01 // mov     byte ptr [rbp-64h], 1
+      49 8b 4d 00 // mov     rcx, [r13+0]; spell cast entity
+      48 89 4d f0 // mov     [rbp-10h], rcx
+      c6 45 f8 01 // mov     byte ptr [rbp-8], 1
+      0f 28 45 90 // movaps  xmm0, [rbp-70h]
+      f2 0f 10 c1 // movsd   xmm0, xmm1
+      0f 29 45 90 // movaps  [rbp-70h], xmm0
+      66 0f 7f 45 90 // movdqa  [rbp-70h], xmm0
+      0f 28 45 f0 // movaps  xmm0, [rbp-10h]
+      66 0f 7f 45 f0 // movdqa  [rbp-10h], xmm0
+      48 8b 4d 18 // mov     rcx, [rbp+18h]; GlobalSwitches
+      48 89 4c 24 78 // mov     [rsp+78h], rcx; arg16
+      48 89 5c 24 70 // mov     [rsp+70h], rbx; arg15 FactionContainer
+      48 8b 4d 20 // mov     rcx, [rbp+20h]; RPGStats
+      48 89 4c 24 68 // mov     [rsp+68h], rcx; arg14
+      4c 89 4c 24 60 // mov     [rsp+60h], r9; arg13 itemwall TemplatesManager
+      48 8b 4d 28 // mov     rcx, [rbp+28h]; StatusPrototypeManager
+      48 89 4c 24 58 // mov     [rsp+58h], rcx; arg12
+      48 8b 4d 00 // mov     rcx, [rbp+0]; EoCClient+1D0h
+      48 89 4c 24 50 // mov     [rsp+50h], rcx; arg11
+      4c 8b 6d 10 // mov     r13, [rbp+10h]; LevelManager
+      4c 89 6c 24 48 // mov     [rsp+48h], r13; arg10
+      48 89 7c 24 40 // mov     [rsp+40h], rdi; arg9 LevelMapValues+0A8h
+      48 89 44 24 38 // mov     [rsp+38h], rax; arg8 ClassDescriptions
+      48 8d 85 90 00 00 00 // lea     rax, [rbp+90h]
+      48 89 44 24 30 // mov     [rsp+30h], rax; arg7 target
+      48 8d 45 90 // lea     rax, [rbp-70h]
+      48 89 44 24 28 // mov     [rsp+28h], rax; arg6 source position
+      48 8d 45 f0 // lea     rax, [rbp-10h]
+      48 89 44 24 20 // mov     [rsp+20h], rax; arg5 spell cast entity
+      48 8b 5d a8 // mov     rbx, [rbp-58h]
+      4c 8b cb // mov     r9, rbx; spell cast state (caster first)
+      4c 8d 45 30 // lea     r8, [rbp+30h]; SpellId and prototype
+      49 8b d7 // mov     rdx, r15; world view
+      48 8d 4d b8 // lea     rcx, [rbp-48h]; result
+      @validate e8 ?? ?? ?? ?? // call    ecl__ValidateSpellTarget
+      <Target Type="Indirect" Offset="@basetarget" Symbol="eoc__spell_cast__BaseTarget__VMT" />
+      <Target Type="Indirect" Offset="@faction" Symbol="eoc__GuidResources__GetFactionContainer" />
+      <Target Type="Indirect" Offset="@itemwall" Symbol="eoc__GuidResources__GetItemWallTemplates" />
+      <Target Type="Indirect" Offset="@levelmap" Symbol="eoc__GuidResources__GetLevelMapValues" />
+      <Target Type="Indirect" Offset="@classdesc" Symbol="eoc__GuidResources__GetClassDescriptions" />
+      <Target Type="Indirect" Offset="@validate" Symbol="ecl__ValidateSpellTarget" />
+    </Mapping>
+
+    <!-- The task info's release of a validation result (its two arrays). -->
+    <Mapping Name="ecl::SpellTargetValidation::Destroy" AllowFail="true">
+      40 f6 c6 08 // test    sil, 8
+      74 13 // jz      short
+      83 e6 f7 // and     esi, 0FFFFFFF7h
+      89 75 a0 // mov     [rbp-60h], esi
+      48 8d 8d 28 01 00 00 // lea     rcx, [rbp+128h]; result
+      @destroy e8 ?? ?? ?? ?? // call    ecl__SpellTargetValidation__Destroy
+      90 // nop
+      40 f6 c6 04 // test    sil, 4
+      <Target Type="Indirect" Offset="@destroy" Symbol="ecl__SpellTargetValidation__Destroy" />
+    </Mapping>
+
     <Mapping Name="eoc::StatusPrototype::Init">
       41 c7 46 04 11 00 00 00 // mov     dword ptr [r14+4], 11h
       41 b0 01 // mov     r8b, 1

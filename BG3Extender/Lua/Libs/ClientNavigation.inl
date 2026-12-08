@@ -181,7 +181,7 @@ static char const* BuildHover(lua_State* L,PlayerPickingHelper* picking,glm::vec
         helpers->GetRawComponent(*target,ExtComponentType::Death)!=nullptr));
     return nullptr;
 }
-// Shared by the spell checks below (GetHitChance).
+// Shared by the spell checks below (GetHitChance, ValidateFrom).
 struct NeededSymbol { void const* Symbol; char const* Name; };
 // The name of the first symbol a check needs that the mappings left null, or nullptr.
 static char const* MissingSymbol(std::initializer_list<NeededSymbol> needed) {
@@ -211,6 +211,36 @@ static char const* PositionOrOwn(lua_State* L,EntityHandle entity,std::optional<
         out=transform->Transform.Translate;
     }
     return IsFinite(out)?nullptr:invalid;
+}
+// The optional arguments of the game's spell checks, and eoc::spell_cast::BaseTarget as they
+// pass it (copied field by field, never called through its vtable).
+struct OptionalEntity { uint64_t Handle; bool Has; };
+struct OptionalPosition { glm::vec3 Position; bool Has; };
+struct GameTarget { void* VMT; uint64_t Target; OptionalEntity Proxy; OptionalPosition Position; };
+static_assert(offsetof(OptionalPosition,Has)==0x0C && offsetof(OptionalEntity,Has)==0x08,"optional layouts");
+static_assert(offsetof(GameTarget,Target)==0x08 && offsetof(GameTarget,Proxy)==0x10
+    && offsetof(GameTarget,Position)==0x20 && sizeof(GameTarget)==0x30,"BaseTarget layout");
+// A BaseTarget for the Lua value at index: an entity handle, or a vec3 ground position. Returns
+// the reason when it is neither, not live, or not finite.
+static char const* ParseTarget(lua_State* L,int index,GameTarget& out) {
+    uint64_t const none=EntityHandle{}.Handle;
+    out=GameTarget{GetStaticSymbols().eoc__spell_cast__BaseTarget__VMT,none,{none,false},{{},false}};
+    auto type=lua_type(L,index);
+    if(type==LUA_TTABLE) {
+        out.Position={bg3se::lua::get<glm::vec3>(L,index),true};
+        return IsFinite(out.Position.Position)?nullptr:"invalid target position";
+    }
+    if(type!=LUA_TLIGHTCPPOBJECT) return "target must be an entity or a position";
+    auto handle=bg3se::lua::get<EntityHandle>(L,index);
+    if(!State::FromLua(L)->GetEntitySystemHelpers().GetEntityWorld()->IsValid(handle)) return "target is not a live entity";
+    out.Target=handle.Handle;
+    return nullptr;
+}
+// The world view the game's systems pass to these checks: the world twice, then its +0x210,
+// +0x198 and +0x308.
+static std::array<void*,5> WorldView(void* world) {
+    auto raw=(uint8_t*)world;
+    return {raw,raw,*(void**)(raw+0x210),raw+0x198,raw+0x308};
 }
 // The part of the EoC client that the roll evaluation and the target validator take as their
 // client data (+0x1D0).
@@ -338,6 +368,102 @@ UserReturn GetHitChance(lua_State* L,EntityHandle caster,FixedString spellId,Ent
     lua::setfield(L,"Advantage",advantage); lua::setfield(L,"Disadvantage",disadvantage);
     lua::setfield(L,"AdvantageCount",advantages); lua::setfield(L,"DisadvantageCount",disadvantages);
     lua::setfield(L,"ModifierCount",modifiers);
+    return 1;
+}
+// The client's target validation of a spell (FUN_141f734e0, what the task info and the
+// projectile preview ask before they show "Target is out of sight!" and the like), from
+// sourcePosition when given, else from the caster's position. target is an entity handle or
+// a vec3 ground position. The arguments are those the game's own callers build from globals
+// (the projectile preview FUN_141f6be00, and FUN_144247760, which builds them all itself):
+// the client world view, the caster's SpellBook SpellId with its prototype, the caster's
+// handle, the caster's spell cast entity when IsCasting names a cast of this spell (else none, a case the
+// validator checks for), the position, a BaseTarget, then four GuidResourceManager singletons
+// and the level manager, the client's +0x1D0, the status prototypes, RPGStats and the global
+// switches. The result is released with the game's own destructor.
+// Returns a table {Code, Valid, SubResultCount, ExtraCount, CastEntity}: Code is the game's
+// targeting result (1 valid; the others are the codes of the message table FUN_141b46190),
+// CastEntity whether a spell cast entity was passed. Or nil and the reason: "missing symbol
+// <name>", "no client", "no world", "caster is not a live entity", "target is not a live
+// entity", "target must be an entity or a position", "invalid target position", "no spell
+// book", "spell not in caster's spell book", "no spell <name>", "no GuidResourceManager",
+// "no ClassDescriptions", "no LevelMapValues", "no itemwall TemplatesManager",
+// "no FactionContainer", "caster has no transform", "invalid source position".
+UserReturn ValidateFrom(lua_State* L,EntityHandle caster,FixedString spellId,bg3se::lua::AnyRef target,std::optional<glm::vec3> sourcePosition) {
+    graph::RequireUpdate(L);
+    auto fail=[L](STDString const& reason) { lua::push(L,nullptr); lua::push(L,reason); return 2; };
+    auto const& sym=GetStaticSymbols();
+    if(auto missing=MissingSymbol({
+        {sym.ecl__ValidateSpellTarget,"ecl::ValidateSpellTarget"},
+        {sym.ecl__SpellTargetValidation__Destroy,"ecl::SpellTargetValidation::Destroy"},
+        {sym.eoc__spell_cast__BaseTarget__VMT,"eoc::spell_cast::BaseTarget::VMT"},
+        {sym.eoc__GuidResources__GetClassDescriptions,"eoc::GuidResources::GetClassDescriptions"},
+        {sym.eoc__GuidResources__GetLevelMapValues,"eoc::GuidResources::GetLevelMapValues"},
+        {sym.eoc__GuidResources__GetItemWallTemplates,"eoc::GuidResources::GetItemWallTemplates"},
+        {sym.eoc__GuidResources__GetFactionContainer,"eoc::GuidResources::GetFactionContainer"},
+        {sym.eoc__gGuidResourceManager,"eoc::gGuidResourceManager"},{sym.ecl__LevelManager,"ecl::LevelManager"},
+        {sym.eoc__StatusPrototypeManager,"eoc::StatusPrototypeManager"},{sym.gRPGStats,"gRPGStats"},
+        {sym.ls__GlobalSwitches,"ls::GlobalSwitches"},{sym.eoc__SpellPrototypeManager,"eoc::SpellPrototypeManager"}}))
+        return fail(STDString("missing symbol ")+missing);
+    auto client=sym.GetEoCClient();
+    if(!client) return fail("no client");
+    auto helpers=&State::FromLua(L)->GetEntitySystemHelpers();
+    auto world=helpers->GetEntityWorld();
+    if(!world) return fail("no world");
+    if(!world->IsValid(caster)) return fail("caster is not a live entity");
+
+    uint64_t const none=EntityHandle{}.Handle;
+    GameTarget aim;
+    if(auto reason=ParseTarget(L,target.Index,aim)) return fail(reason);
+
+    auto book=helpers->GetComponent<bg3se::spell::BookComponent>(caster);
+    if(!book) return fail("no spell book");
+    bg3se::SpellIdWithPrototype spell;
+    bool inBook=false;
+    for(auto const& entry:book->Spells) if(entry.Id.Prototype==spellId) { static_cast<bg3se::SpellId&>(spell)=entry.Id; inBook=true; break; }
+    if(!inBook) return fail("spell not in caster's spell book");
+    static_assert(offsetof(bg3se::SpellIdWithPrototype,SpellProto)==0x38 && offsetof(bg3se::SpellIdWithPrototype,SpellCastSource)==0x40,"SpellIdWithPrototype layout");
+    spell.SpellProto=FindSpellPrototype(spell.Prototype);
+    if(!spell.SpellProto) return fail(STDString("no spell ")+spell.Prototype.GetString());
+
+    using SingletonProc=void* (void* resources);
+    auto resources=*sym.eoc__gGuidResourceManager;
+    if(!resources) return fail("no GuidResourceManager");
+    auto classDescriptions=((SingletonProc*)sym.eoc__GuidResources__GetClassDescriptions)(resources);
+    if(!classDescriptions) return fail("no ClassDescriptions");
+    auto levelMapValues=((SingletonProc*)sym.eoc__GuidResources__GetLevelMapValues)(resources);
+    if(!levelMapValues) return fail("no LevelMapValues");
+    auto itemWall=((SingletonProc*)sym.eoc__GuidResources__GetItemWallTemplates)(resources);
+    if(!itemWall) return fail("no itemwall TemplatesManager");
+    auto factions=((SingletonProc*)sym.eoc__GuidResources__GetFactionContainer)(resources);
+    if(!factions) return fail("no FactionContainer");
+
+    OptionalPosition from{{},true};
+    if(auto reason=PositionOrOwn(L,caster,sourcePosition,"invalid source position",from.Position)) return fail(reason);
+
+    OptionalEntity cast{none,false};
+    EntityHandle castEntity;
+    if(CastOfSpell(L,caster,spell.Prototype,&castEntity) && world->IsValid(castEntity)) { cast.Handle=castEntity.Handle; cast.Has=true; }
+    uint64_t casterHandle=caster.Handle;
+    auto view=WorldView(world);
+
+    using ValidateProc=void* (void* result,void* view,bg3se::SpellIdWithPrototype* spell,uint64_t const* caster,OptionalEntity const* cast,
+        OptionalPosition const* source,GameTarget const* target,void* classDescriptions,void* levelMapValues,void* levelManager,
+        void* clientData,void* statusPrototypes,void* itemWall,void* stats,void* factions,void* globalSwitches);
+    using DestroyProc=void (void* result);
+    // Result: code byte at +0, sub-results Array at +0x08 (size at +0x14), extra Array at +0x18 (size at +0x24).
+    alignas(16) uint8_t result[0x40]{};
+    ((ValidateProc*)sym.ecl__ValidateSpellTarget)(result,view.data(),&spell,&casterHandle,&cast,&from,&aim,classDescriptions,
+        (uint8_t*)levelMapValues+0xA8,*sym.ecl__LevelManager,ClientData(client),*sym.eoc__StatusPrototypeManager,itemWall,
+        *sym.gRPGStats,factions,*sym.ls__GlobalSwitches);
+    auto code=result[0];
+    auto subResults=*reinterpret_cast<int32_t const*>(result+0x14);
+    auto extras=*reinterpret_cast<int32_t const*>(result+0x24);
+    ((DestroyProc*)sym.ecl__SpellTargetValidation__Destroy)(result);
+
+    lua_createtable(L,0,5);
+    lua::setfield(L,"Code",(int)code); lua::setfield(L,"Valid",code==1);
+    lua::setfield(L,"SubResultCount",subResults); lua::setfield(L,"ExtraCount",extras);
+    lua::setfield(L,"CastEntity",cast.Has);
     return 1;
 }
 // Prepare a world target through vanilla task priority functions, then use the
@@ -488,6 +614,7 @@ void RegisterNavigationLib() {
     MODULE_FUNCTION(ActAt)
     MODULE_FUNCTION(WriteHover)
     MODULE_FUNCTION(GetHitChance)
+    MODULE_FUNCTION(ValidateFrom)
     END_MODULE()
 }
 END_NS()

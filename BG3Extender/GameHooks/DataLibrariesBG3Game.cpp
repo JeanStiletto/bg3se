@@ -170,6 +170,13 @@ namespace bg3se
         SYM_OFF(eoc__SpellPrototype__GetSpellType);
         SYM_OFF(eoc__SpellRoll__Build);
         SYM_OFF(eoc__SpellRoll__HitChance);
+        SYM_OFF(ecl__ValidateSpellTarget);
+        SYM_OFF(ecl__SpellTargetValidation__Destroy);
+        SYM_OFF(eoc__spell_cast__BaseTarget__VMT);
+        SYM_OFF(eoc__GuidResources__GetClassDescriptions);
+        SYM_OFF(eoc__GuidResources__GetLevelMapValues);
+        SYM_OFF(eoc__GuidResources__GetItemWallTemplates);
+        SYM_OFF(eoc__GuidResources__GetFactionContainer);
 
         SYM_OFF(eoc__BoostPrototypeManager);
 

@@ -81,6 +81,15 @@ struct StaticSymbols : Noncopyable<StaticSymbols>
     void* eoc__SpellRoll__Build{ nullptr };
     void* eoc__SpellRoll__HitChance{ nullptr };
 
+    // The client target validation (ecl::SpellPreview::ValidateTarget in BinaryMappings.xml).
+    void* ecl__ValidateSpellTarget{ nullptr };
+    void* ecl__SpellTargetValidation__Destroy{ nullptr };
+    void* eoc__spell_cast__BaseTarget__VMT{ nullptr };
+    void* eoc__GuidResources__GetClassDescriptions{ nullptr };
+    void* eoc__GuidResources__GetLevelMapValues{ nullptr };
+    void* eoc__GuidResources__GetItemWallTemplates{ nullptr };
+    void* eoc__GuidResources__GetFactionContainer{ nullptr };
+
     stats::StatusPrototypeManager** eoc__StatusPrototypeManager{ nullptr };
     stats::StatusPrototype__InitProc* eoc__StatusPrototype__Init{ nullptr };
 

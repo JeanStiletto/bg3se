@@ -160,6 +160,46 @@ namespace bg3se
 
         SYM_OFF(eoc__SpellPrototypeManager);
         SYM_OFF(eoc__SpellPrototype__Init);
+        SYM_OFF(eoc__HitDesc__Init);
+        SYM_OFF(eoc__HitDesc__Destroy);
+        SYM_OFF(eoc__AttackDesc__Init);
+        SYM_OFF(eoc__ConditionContext__Init);
+        SYM_OFF(eoc__ConditionContext__Destroy);
+        SYM_OFF(eoc__gConditionStatusId);
+        SYM_OFF(eoc__gSpellRollSource);
+        SYM_OFF(eoc__SpellPrototype__GetSpellType);
+        SYM_OFF(eoc__SpellRoll__Build);
+        SYM_OFF(eoc__SpellRoll__HitChance);
+        SYM_OFF(ecl__ValidateSpellTarget);
+        SYM_OFF(ecl__SpellTargetValidation__Destroy);
+        SYM_OFF(eoc__spell_cast__BaseTarget__VMT);
+        SYM_OFF(eoc__GuidResources__GetClassDescriptions);
+        SYM_OFF(eoc__GuidResources__GetLevelMapValues);
+        SYM_OFF(eoc__GuidResources__GetItemWallTemplates);
+        SYM_OFF(eoc__GuidResources__GetFactionContainer);
+        SYM_OFF(ecl__GetEntityLevel);
+        SYM_OFF(eoc__GetPhysicsScene);
+        SYM_OFF(eoc__spell_cast__BaseTarget__GetTargetPosition);
+        SYM_OFF(ecl__SpellPreview__GetLaunchPosition);
+        SYM_OFF(eoc__GetProjectileRadius);
+        SYM_OFF(eoc__GetObjectSize);
+        SYM_OFF(eoc__SpellPrototype__GetTrajectories);
+        SYM_OFF(eoc__TemplateBank__GetProjectileTemplate);
+        SYM_OFF(ecl__SpellPreview__CheckProjectileTemplate);
+        SYM_OFF(eoc__AdjustProjectileAim);
+        SYM_OFF(eoc__ProjectileQuery__GetSingleton);
+        SYM_OFF(eoc__ProjectileTrajectory__InitDescription);
+        SYM_OFF(eoc__ProjectileTrajectory__VMT);
+        SYM_OFF(ecl__SpellPreview__OnProjectileStep);
+        SYM_OFF(ecl__SpellPreview__ProjectileStepCopy);
+        SYM_OFF(ecl__SpellPreview__ProjectileStepMoveOrFree);
+        SYM_OFF(eoc__AiGrid__IsNearChasm);
+        SYM_OFF(eoc__AiGrid__GetTileFlags);
+        SYM_OFF(eoc__CanBlockProjectiles);
+        SYM_OFF(eoc__IsProjectileBlocker);
+        SYM_OFF(ecl__GetObscuredStateAtPosition);
+        SYM_OFF(eoc__IsInSightPyramid);
+        SYM_OFF(eoc__HasLineOfSight);
 
         SYM_OFF(eoc__BoostPrototypeManager);
 

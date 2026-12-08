@@ -69,6 +69,18 @@ struct StaticSymbols : Noncopyable<StaticSymbols>
     stats::SpellPrototypeManager** eoc__SpellPrototypeManager{ nullptr };
     stats::SpellPrototype__InitProc* eoc__SpellPrototype__Init{ nullptr };
 
+    // The client task info's hit chance (ecl::TaskInfo::HitChance in BinaryMappings.xml).
+    void* eoc__HitDesc__Init{ nullptr };
+    void* eoc__HitDesc__Destroy{ nullptr };
+    void* eoc__AttackDesc__Init{ nullptr };
+    void* eoc__ConditionContext__Init{ nullptr };
+    void* eoc__ConditionContext__Destroy{ nullptr };
+    FixedString* eoc__gConditionStatusId{ nullptr };
+    void** eoc__gSpellRollSource{ nullptr };
+    void* eoc__SpellPrototype__GetSpellType{ nullptr };
+    void* eoc__SpellRoll__Build{ nullptr };
+    void* eoc__SpellRoll__HitChance{ nullptr };
+
     stats::StatusPrototypeManager** eoc__StatusPrototypeManager{ nullptr };
     stats::StatusPrototype__InitProc* eoc__StatusPrototype__Init{ nullptr };
 

@@ -909,6 +909,130 @@
       <Target Type="Indirect" Offset="@ref9" Symbol="eoc__InterruptPrototypeManager" />
     </Mapping>
 
+    <!-- The hit chance of the client's task info (the builder of UIData.ActiveTask and
+         HitChanceDesc): it builds a HitDesc, an AttackDesc and the Thoth condition context
+         (Source, Target, SourcePosition, TargetPosition, ...), sets the hit's spell, builds the
+         spell's roll expression and evaluates it. Reversed on bg3_dx11 from FUN_141fbabd0. -->
+    <Mapping Name="ecl::TaskInfo::HitChance" AllowFail="true">
+      48 8d 8d 80 05 00 00 // lea     rcx, [rbp+580h]; hit
+      @hitinit e8 ?? ?? ?? ?? // call    eoc__HitDesc__Init
+      90 // nop
+      80 7d 81 00 // cmp     byte ptr [rbp-7Fh], 0
+      74 1b // jz      short
+      48 8b d6 // mov     rdx, rsi; target
+      48 8b 4d 50 // mov     rcx, [rbp+50h]; world
+      e8 ?? ?? ?? ?? // call    get eoc::HealthComponent
+      eb 10 // jmp     short
+      48 8b 45 d8 // mov     rax, [rbp-28h]
+      c6 80 da 00 00 00 07 // mov     byte ptr [rax+0DAh], 7
+      eb d2 // jmp     short
+      48 8b c3 // mov     rax, rbx
+      4c 8b c0 // mov     r8, rax; health
+      48 8d 95 80 05 00 00 // lea     rdx, [rbp+580h]; hit
+      48 8d 8d 28 01 00 00 // lea     rcx, [rbp+128h]; attack
+      @attackinit e8 ?? ?? ?? ?? // call    eoc__AttackDesc__Init
+      90 // nop
+      48 8b 55 d0 // mov     rdx, [rbp-30h]
+      48 8b 12 // mov     rdx, [rdx]
+      f2 0f 10 85 b0 00 00 00 // movsd   xmm0, qword ptr [rbp+0B0h]; target position
+      f2 0f 11 45 90 // movsd   qword ptr [rbp-70h], xmm0
+      8b 85 b8 00 00 00 // mov     eax, [rbp+0B8h]
+      89 45 98 // mov     [rbp-68h], eax
+      f2 0f 10 87 70 03 00 00 // movsd   xmm0, qword ptr [rdi+370h]; source position
+      f2 0f 11 45 10 // movsd   qword ptr [rbp+10h], xmm0
+      8b 87 78 03 00 00 // mov     eax, [rdi+378h]
+      89 45 18 // mov     [rbp+18h], eax
+      c6 44 24 78 13 // mov     byte ptr [rsp+78h], 13h
+      c6 44 24 70 00 // mov     byte ptr [rsp+70h], 0
+      48 89 5c 24 68 // mov     [rsp+68h], rbx
+      c6 44 24 60 03 // mov     byte ptr [rsp+60h], 3
+      @statusid 48 8d 05 ?? ?? ?? ?? // lea     rax, eoc__gConditionStatusId
+      48 89 44 24 58 // mov     [rsp+58h], rax
+      48 8d 05 ?? ?? ?? ?? // lea     rax, null EntityHandle
+      48 89 44 24 50 // mov     [rsp+50h], rax
+      89 5c 24 48 // mov     [rsp+48h], ebx
+      48 8d 85 28 01 00 00 // lea     rax, [rbp+128h]; attack
+      48 89 44 24 40 // mov     [rsp+40h], rax
+      48 8d 85 80 05 00 00 // lea     rax, [rbp+580h]; hit
+      48 89 44 24 38 // mov     [rsp+38h], rax
+      48 8d 45 90 // lea     rax, [rbp-70h]; target position
+      48 89 44 24 30 // mov     [rsp+30h], rax
+      48 8d 45 10 // lea     rax, [rbp+10h]; source position
+      48 89 44 24 28 // mov     [rsp+28h], rax
+      48 8b 45 58 // mov     rax, [rbp+58h]; target proxy
+      48 89 44 24 20 // mov     [rsp+20h], rax
+      4c 8b ce // mov     r9, rsi; target
+      4d 8b c5 // mov     r8, r13; source proxy
+      48 8b 52 10 // mov     rdx, [rdx+10h]; source
+      48 8d 8d 80 01 00 00 // lea     rcx, [rbp+180h]; context
+      @ctxinit e8 ?? ?? ?? ?? // call    eoc__ConditionContext__Init
+      90 // nop
+      0f b6 45 80 // movzx   eax, byte ptr [rbp-80h]
+      88 85 00 02 00 00 // mov     [rbp+200h], al
+      88 85 f8 02 00 00 // mov     [rbp+2F8h], al
+      0f 10 87 50 05 00 00 // movups  xmm0, xmmword ptr [rdi+550h]
+      0f 29 85 f0 01 00 00 // movaps  xmmword ptr [rbp+1F0h], xmm0
+      0f 11 85 e8 02 00 00 // movups  xmmword ptr [rbp+2E8h], xmm0
+      4c 8b 6d 20 // mov     r13, [rbp+20h]; spell prototype
+      48 8b 8d e8 01 00 00 // mov     rcx, [rbp+1E8h]; context.HitDescription
+      48 81 c1 50 01 00 00 // add     rcx, 150h
+      49 8d 55 08 // lea     rdx, [r13+8]; SpellId
+      e8 ?? ?? ?? ?? // call    FixedString::operator=
+      48 8b 3d ?? ?? ?? ?? // mov     rdi, cs:gRPGStats
+      49 8b d7 // mov     rdx, r15; source
+      48 8b 4d f8 // mov     rcx, [rbp-8]; world
+      e8 ?? ?? ?? ?? // call    get eoc::spell::ModificationContainerComponent
+      48 8b f0 // mov     rsi, rax
+      41 8b 4d 04 // mov     ecx, [r13+4]
+      @spelltype e8 ?? ?? ?? ?? // call    eoc__SpellPrototype__GetSpellType
+      3c 09 // cmp     al, 9; SpellType::Teleportation
+      41 b0 01 // mov     r8b, 1
+      75 03 // jnz     short
+      41 b0 02 // mov     r8b, 2
+      @rollsource 4c 8b 0d ?? ?? ?? ?? // mov     r9, cs:eoc__gSpellRollSource
+      48 8d 95 c0 00 00 00 // lea     rdx, [rbp+0C0h]; roll
+      49 8b cd // mov     rcx, r13; spell prototype
+      @rollbuild e8 ?? ?? ?? ?? // call    eoc__SpellRoll__Build
+      90 // nop
+      48 8b 45 28 // mov     rax, [rbp+28h]; EoCClient
+      48 05 d0 01 00 00 // add     rax, 1D0h
+      48 89 44 24 28 // mov     [rsp+28h], rax
+      48 89 7c 24 20 // mov     [rsp+20h], rdi
+      4c 8b ce // mov     r9, rsi; modifications
+      4d 8d 45 08 // lea     r8, [r13+8]; SpellId
+      48 8d 95 80 01 00 00 // lea     rdx, [rbp+180h]; context
+      48 8d 8d c0 00 00 00 // lea     rcx, [rbp+0C0h]; roll
+      @hitchance e8 ?? ?? ?? ?? // call    eoc__SpellRoll__HitChance
+      <Target Type="Indirect" Offset="@hitinit" Symbol="eoc__HitDesc__Init" />
+      <Target Type="Indirect" Offset="@attackinit" Symbol="eoc__AttackDesc__Init" />
+      <Target Type="Indirect" Offset="@statusid" Symbol="eoc__gConditionStatusId" />
+      <Target Type="Indirect" Offset="@ctxinit" Symbol="eoc__ConditionContext__Init" />
+      <Target Type="Indirect" Offset="@spelltype" Symbol="eoc__SpellPrototype__GetSpellType" />
+      <Target Type="Indirect" Offset="@rollsource" Symbol="eoc__gSpellRollSource" />
+      <Target Type="Indirect" Offset="@rollbuild" Symbol="eoc__SpellRoll__Build" />
+      <Target Type="Indirect" Offset="@hitchance" Symbol="eoc__SpellRoll__HitChance" />
+    </Mapping>
+
+    <!-- The same task info's cleanup of the hit chance: the condition context, the attack's
+         array, then the HitDesc. -->
+    <Mapping Name="ecl::TaskInfo::HitChanceCleanup" AllowFail="true">
+      48 8d 8d 80 01 00 00 // lea     rcx, [rbp+180h]; context
+      @ctxdestroy e8 ?? ?? ?? ?? // call    eoc__ConditionContext__Destroy
+      90 // nop
+      48 8d 8d 38 01 00 00 // lea     rcx, [rbp+138h]; attack array
+      e8 ?? ?? ?? ?? // call    Array::Clear
+      48 8b 9d 38 01 00 00 // mov     rbx, [rbp+138h]
+      e8 ?? ?? ?? ?? // call    ls__GlobalAllocator__Get
+      48 8b d3 // mov     rdx, rbx
+      48 8b c8 // mov     rcx, rax
+      e8 ?? ?? ?? ?? // call    ls__GlobalAllocator__Free
+      90 // nop
+      48 8d 8d 80 05 00 00 // lea     rcx, [rbp+580h]; hit
+      @hitdestroy e8 ?? ?? ?? ?? // call    eoc__HitDesc__Destroy
+      <Target Type="Indirect" Offset="@ctxdestroy" Symbol="eoc__ConditionContext__Destroy" />
+      <Target Type="Indirect" Offset="@hitdestroy" Symbol="eoc__HitDesc__Destroy" />
+    </Mapping>
+
     <Mapping Name="eoc::StatusPrototype::Init">
       41 c7 46 04 11 00 00 00 // mov     dword ptr [r14+4], 11h
       41 b0 01 // mov     r8b, 1

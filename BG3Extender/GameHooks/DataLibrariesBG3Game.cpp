@@ -160,6 +160,16 @@ namespace bg3se
 
         SYM_OFF(eoc__SpellPrototypeManager);
         SYM_OFF(eoc__SpellPrototype__Init);
+        SYM_OFF(eoc__HitDesc__Init);
+        SYM_OFF(eoc__HitDesc__Destroy);
+        SYM_OFF(eoc__AttackDesc__Init);
+        SYM_OFF(eoc__ConditionContext__Init);
+        SYM_OFF(eoc__ConditionContext__Destroy);
+        SYM_OFF(eoc__gConditionStatusId);
+        SYM_OFF(eoc__gSpellRollSource);
+        SYM_OFF(eoc__SpellPrototype__GetSpellType);
+        SYM_OFF(eoc__SpellRoll__Build);
+        SYM_OFF(eoc__SpellRoll__HitChance);
 
         SYM_OFF(eoc__BoostPrototypeManager);
 

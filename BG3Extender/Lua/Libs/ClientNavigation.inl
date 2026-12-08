@@ -181,6 +181,165 @@ static char const* BuildHover(lua_State* L,PlayerPickingHelper* picking,glm::vec
         helpers->GetRawComponent(*target,ExtComponentType::Death)!=nullptr));
     return nullptr;
 }
+// Shared by the spell checks below (GetHitChance).
+struct NeededSymbol { void const* Symbol; char const* Name; };
+// The name of the first symbol a check needs that the mappings left null, or nullptr.
+static char const* MissingSymbol(std::initializer_list<NeededSymbol> needed) {
+    for(auto const& need:needed) if(!need.Symbol) return need.Name;
+    return nullptr;
+}
+// The game's prototype of a spell, from its SpellPrototypeManager, or nullptr.
+static bg3se::stats::SpellPrototype* FindSpellPrototype(FixedString const& spellId) {
+    auto manager=*GetStaticSymbols().eoc__SpellPrototypeManager;
+    auto found=manager?manager->Spells.try_get(spellId):nullptr;
+    return found?*found:nullptr;
+}
+static_assert(offsetof(bg3se::stats::SpellPrototype,SpellTypeId)==4,"the spell type GetSpellType is given (+4)");
+static bool IsFinite(glm::vec3 const& p) { return std::isfinite(p.x)&&std::isfinite(p.y)&&std::isfinite(p.z); }
+// The game's "no position" answer, FLT_MAX in each coordinate, tested as the game tests it.
+static bool IsNoPosition(glm::vec3 const& p) {
+    auto unset=[](float c) { return std::abs(c-FLT_MAX)<FLT_EPSILON; };
+    return unset(p.x)&&unset(p.y)&&unset(p.z);
+}
+// The given position, else the entity's own (its TransformComponent). Returns the reason when
+// there is none, or invalid when it is not finite.
+static char const* PositionOrOwn(lua_State* L,EntityHandle entity,std::optional<glm::vec3> const& given,char const* invalid,glm::vec3& out) {
+    if(given) out=*given;
+    else {
+        auto transform=State::FromLua(L)->GetEntitySystemHelpers().GetComponent<bg3se::TransformComponent>(entity);
+        if(!transform) return "caster has no transform";
+        out=transform->Transform.Translate;
+    }
+    return IsFinite(out)?nullptr:invalid;
+}
+// The part of the EoC client that the roll evaluation and the target validator take as their
+// client data (+0x1D0).
+static void* ClientData(void* client) { return (uint8_t*)client+0x1D0; }
+// The caster's live cast (IsCastingComponent) and its state, when that cast is of spellId; else
+// nullptr, as a cast of another spell is not this one's.
+static bg3se::ecl::spell_cast::StateComponent* CastOfSpell(lua_State* L,EntityHandle caster,FixedString const& spellId,EntityHandle* cast) {
+    auto helpers=&State::FromLua(L)->GetEntitySystemHelpers();
+    auto casting=helpers->GetComponent<bg3se::spell_cast::IsCastingComponent>(caster);
+    auto state=casting?helpers->GetComponent<bg3se::ecl::spell_cast::StateComponent>(casting->Cast):nullptr;
+    if(!state || !(state->Spell.Prototype==spellId)) return nullptr;
+    if(cast) *cast=casting->Cast;
+    return state;
+}
+// The game's hit chance for a spell from caster on target, computed as the client's task info
+// (FUN_141fbabd0, the builder of UIData.ActiveTask and HitChanceDesc) computes it, but from
+// sourcePosition when given. The task info passes the planned cast spot or the caster's own
+// position as the Thoth condition context's SourcePosition; this passes the caller's, or the
+// caster's position. The call sequence is the task info's (ecl::TaskInfo::HitChance in
+// BinaryMappings.xml): HitDesc, AttackDesc (with the target's HealthComponent), the condition
+// context, the hit's SpellId, the roll expression (mode 2 for Teleportation spells, else 1),
+// then the evaluation with the caster's spell ModificationContainerComponent. The Guid the
+// task info sets at +0x70/+0x168 after building the context, its spell task's SpellCastGuid,
+// is taken from the caster's live cast when that is this spell. Left at the context's own
+// default: the byte at +0x80/+0x178 (from FUN_140fd7ae0 over the caster's weapons). The
+// target's proxy is not looked up.
+// Returns a table {Probability, Total, Base, Advantage, Disadvantage, AdvantageCount,
+// DisadvantageCount, ModifierCount}, where Total and Base are the percentages the hit chance
+// panel shows, or nil and the reason: "missing symbol <name>", "no client", "no world",
+// "caster is not a live entity", "target is not a live entity", "no spell <name>",
+// "caster has no transform", "invalid source position", "target has no position",
+// "not a hit roll" (a negative probability, which the panel does not show).
+UserReturn GetHitChance(lua_State* L,EntityHandle caster,FixedString spellId,EntityHandle target,std::optional<glm::vec3> sourcePosition) {
+    graph::RequireUpdate(L);
+    auto fail=[L](STDString const& reason) { lua::push(L,nullptr); lua::push(L,reason); return 2; };
+    auto const& sym=GetStaticSymbols();
+    if(auto missing=MissingSymbol({
+        {sym.eoc__HitDesc__Init,"eoc::HitDesc::Init"},{sym.eoc__HitDesc__Destroy,"eoc::HitDesc::Destroy"},
+        {sym.eoc__AttackDesc__Init,"eoc::AttackDesc::Init"},
+        {sym.eoc__ConditionContext__Init,"eoc::ConditionContext::Init"},
+        {sym.eoc__ConditionContext__Destroy,"eoc::ConditionContext::Destroy"},
+        {sym.eoc__gConditionStatusId,"eoc::gConditionStatusId"},
+        {sym.gRPGStats,"gRPGStats"},
+        {sym.eoc__gSpellRollSource,"eoc::gSpellRollSource"},
+        {sym.eoc__SpellPrototype__GetSpellType,"eoc::SpellPrototype::GetSpellType"},
+        {sym.eoc__SpellRoll__Build,"eoc::SpellRoll::Build"},{sym.eoc__SpellRoll__HitChance,"eoc::SpellRoll::HitChance"},
+        {sym.eoc__SpellPrototypeManager,"eoc::SpellPrototypeManager"}})) return fail(STDString("missing symbol ")+missing);
+    auto client=sym.GetEoCClient();
+    if(!client) return fail("no client");
+    auto helpers=&State::FromLua(L)->GetEntitySystemHelpers();
+    auto world=helpers->GetEntityWorld();
+    if(!world) return fail("no world");
+    if(!world->IsValid(caster)) return fail("caster is not a live entity");
+    if(!world->IsValid(target)) return fail("target is not a live entity");
+    auto proto=FindSpellPrototype(spellId);
+    if(!proto) return fail(STDString("no spell ")+spellId.GetString());
+
+    glm::vec3 source;
+    if(auto reason=PositionOrOwn(L,caster,sourcePosition,"invalid source position",source)) return fail(reason);
+    // As FUN_140f1b8e0 does for the task info's target with no spell type.
+    bg3se::spell_cast::BaseTarget aim; aim.Target=target;
+    glm::vec3 targetPosition=aim.DoGetTargetPosition(world,SpellType::None,nullptr);
+    if(IsNoPosition(targetPosition)) return fail("target has no position");
+
+    using HitInitProc=void* (void* hit);
+    using HitDestroyProc=void (void* hit);
+    using AttackInitProc=void* (void* attack,void* hit,bg3se::HealthComponent* health);
+    using ContextInitProc=void* (void* context,uint64_t source,uint64_t sourceProxy,uint64_t target,uint64_t targetProxy,
+        glm::vec3 const* sourcePosition,glm::vec3 const* targetPosition,void* hit,void* attack,int32_t statusEvent,
+        uint64_t const* usedItem,FixedString const* statusId,uint8_t statusRemoveCause,void* unknown,uint8_t checkedAbility,
+        uint8_t checkedSkill);
+    using ContextDestroyProc=void (void* context);
+    using SpellTypeProc=uint8_t (int32_t type);
+    using RollBuildProc=void* (bg3se::stats::SpellPrototype* spell,void* roll,uint8_t mode,void* source);
+    using HitChanceProc=float (void* roll,void* context,FixedString const* spellId,void* modifications,void* evaluator,void* clientData);
+    // Sizes from the game's own stack frame: HitDesc 0x1B0, AttackDesc 0x20, context 0x190, roll 0x18.
+    alignas(16) uint8_t hit[0x200]{}; alignas(16) uint8_t attack[0x40]{};
+    alignas(16) uint8_t context[0x200]{}; alignas(16) uint8_t roll[0x40]{};
+    uint64_t const none=EntityHandle{}.Handle;
+
+    ((HitInitProc*)sym.eoc__HitDesc__Init)(hit);
+    ((AttackInitProc*)sym.eoc__AttackDesc__Init)(attack,hit,helpers->GetComponent<bg3se::HealthComponent>(target));
+    ((ContextInitProc*)sym.eoc__ConditionContext__Init)(context,caster.Handle,none,target.Handle,none,&source,&targetPosition,
+        hit,attack,0,&none,sym.eoc__gConditionStatusId,3,nullptr,0,0x13);
+    // The spell cast the roll belongs to, as the task info copies its own (the spell task's
+    // SpellCastGuid, ecl::CharacterTask_Spell +0x550) to +0x70 and +0x168 right after building
+    // the context: from it the roll knows whose spell it is, and so the spellcasting ability.
+    // Taken from the caster's live cast when it is this spell (the cast being aimed:
+    // ecl::spell_cast::StateComponent); else left empty.
+    if(auto castState=CastOfSpell(L,caster,spellId,nullptr)) {
+        *reinterpret_cast<Guid*>(context+0x70)=castState->SpellCastGuid;
+        *reinterpret_cast<Guid*>(context+0x168)=castState->SpellCastGuid;
+    }
+    // context.HitDescription->SpellId, as the task info sets it (FixedString assignment).
+    *reinterpret_cast<FixedString*>(hit+0x150)=proto->SpellId;
+    auto modifications=helpers->GetComponent<bg3se::spell::SpellModificationContainerComponent>(caster);
+    auto spellType=((SpellTypeProc*)sym.eoc__SpellPrototype__GetSpellType)((int32_t)proto->SpellTypeId);
+    uint8_t mode=spellType==(uint8_t)SpellType::Teleportation?2:1;
+    ((RollBuildProc*)sym.eoc__SpellRoll__Build)(proto,roll,mode,*sym.eoc__gSpellRollSource);
+    float probability=((HitChanceProc*)sym.eoc__SpellRoll__HitChance)(roll,context,&proto->SpellId,modifications,
+        *sym.gRPGStats,ClientData(client));
+    bool advantage=context[0xA8]!=0, disadvantage=context[0xA9]!=0;
+    auto advantages=*reinterpret_cast<int32_t const*>(context+0x94);
+    auto disadvantages=*reinterpret_cast<int32_t const*>(context+0xA4);
+    auto modifiers=*reinterpret_cast<int32_t const*>(context+0xBC);
+
+    // The task info's cleanup (ecl::TaskInfo::HitChanceCleanup), then the roll's array. The
+    // Array::Clear it runs on both arrays first (FUN_1405bc6c0) destroys no elements, it only
+    // swaps the buffer for an empty one, so freeing the buffer is the same.
+    ((ContextDestroyProc*)sym.eoc__ConditionContext__Destroy)(context);
+    if(auto buffer=*reinterpret_cast<void**>(attack+0x10)) GameFree(buffer);
+    ((HitDestroyProc*)sym.eoc__HitDesc__Destroy)(hit);
+    if(auto buffer=*reinterpret_cast<void**>(roll+0x08)) GameFree(buffer);
+
+    if(!(probability>=0.0f)) return fail("not a hit roll");
+    // The panel's rounding: Total from the probability, Base with the advantage taken out.
+    int total=probability<=0.0f?(int)std::round(probability*100.0f)
+        :probability<=0.01f?1:(probability>=0.99f&&probability<1.0f)?99:(int)std::round(probability*100.0f);
+    float base=probability;
+    if(advantage&&!disadvantage) base=1.0f-std::sqrt(1.0f-probability);
+    else if(disadvantage&&!advantage) base=std::sqrt(probability);
+    lua_createtable(L,0,8);
+    lua::setfield(L,"Probability",probability);
+    lua::setfield(L,"Total",total); lua::setfield(L,"Base",(int)std::round(base*100.0f));
+    lua::setfield(L,"Advantage",advantage); lua::setfield(L,"Disadvantage",disadvantage);
+    lua::setfield(L,"AdvantageCount",advantages); lua::setfield(L,"DisadvantageCount",disadvantages);
+    lua::setfield(L,"ModifierCount",modifiers);
+    return 1;
+}
 // Prepare a world target through vanilla task priority functions, then use the
 // controller's native task installation routine. Its next normal update calls
 // Enter/Update on the selected task. No OS pointer, synthetic click or placement.
@@ -328,6 +487,7 @@ void RegisterNavigationLib() {
     MODULE_FUNCTION(GetSubgridInfo)
     MODULE_FUNCTION(ActAt)
     MODULE_FUNCTION(WriteHover)
+    MODULE_FUNCTION(GetHitChance)
     END_MODULE()
 }
 END_NS()

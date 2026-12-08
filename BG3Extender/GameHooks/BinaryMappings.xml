@@ -1364,6 +1364,55 @@
       <Target Type="Indirect" Offset="@blocker" Symbol="eoc__IsProjectileBlocker" />
     </Mapping>
 
+    <!-- The cursor's sun icon (FUN_1412f4940 on bg3_dx11): the light at the pointer, before the CursorObscuredState setter. -->
+    <Mapping Name="ecl::GetObscuredStateAtPosition" AllowFail="true">
+      48 8b cf // mov rcx, rdi
+      e8 ?? ?? ?? ?? // call (pointer world position)
+      48 8b d8 // mov rbx, rax
+      49 8b cf // mov rcx, r15
+      e8 ?? ?? ?? ?? // call (level name)
+      48 8b d3 // mov rdx, rbx
+      48 8b c8 // mov rcx, rax
+      @obscured e8 ?? ?? ?? ?? // call ecl__GetObscuredStateAtPosition
+      0f b6 d8 // movzx ebx, al
+      0f b6 d3 // movzx edx, bl
+      48 8b 4c 24 68 // mov rcx, qword ptr [rsp + 0x68]
+      e8 ?? ?? ?? ?? // call (CursorObscuredState setter)
+      <Target Type="Indirect" Offset="@obscured" Symbol="ecl__GetObscuredStateAtPosition" />
+    </Mapping>
+
+    <!-- The attack of opportunity check (FUN_141b2d3b0): line of sight from each observer to the mover, sight mask 0x1055. -->
+    <Mapping Name="eoc::HasLineOfSight" AllowFail="true">
+      b8 55 10 00 00 // mov eax, 0x1055
+      66 89 44 24 40 // mov word ptr [rsp + 0x40], ax
+      88 4c 24 38 // mov byte ptr [rsp + 0x38], cl
+      88 4c 24 30 // mov byte ptr [rsp + 0x30], cl
+      48 8b 45 98 // mov rax, qword ptr [rbp - 0x68]
+      48 89 44 24 28 // mov qword ptr [rsp + 0x28], rax
+      48 8b 75 b0 // mov rsi, qword ptr [rbp - 0x50]
+      48 89 74 24 20 // mov qword ptr [rsp + 0x20], rsi
+      4d 8b ce // mov r9, r14
+      4c 8d 45 c0 // lea r8, [rbp - 0x40]
+      49 8b d4 // mov rdx, r12
+      48 8d 4d 50 // lea rcx, [rbp + 0x50]
+      @los e8 ?? ?? ?? ?? // call eoc__HasLineOfSight
+      84 c0 // test al, al
+      <Target Type="Indirect" Offset="@los" Symbol="eoc__HasLineOfSight" />
+    </Mapping>
+
+    <!-- The Thoth IsInSightPyramid runtime (FUN_141167680): the cone test from feet, facing and both FOVs in radians. -->
+    <Mapping Name="eoc::IsInSightPyramid" AllowFail="true">
+      f3 0f 11 7c 24 28 // movss dword ptr [rsp + 0x28], xmm7
+      f3 0f 11 74 24 20 // movss dword ptr [rsp + 0x20], xmm6
+      4c 8d 4d b8 // lea r9, [rbp - 0x48]
+      4c 8d 44 24 38 // lea r8, [rsp + 0x38]
+      48 8b d6 // mov rdx, rsi
+      49 8b ca // mov rcx, r10
+      @pyramid e8 ?? ?? ?? ?? // call eoc__IsInSightPyramid
+      84 c0 // test al, al
+      <Target Type="Indirect" Offset="@pyramid" Symbol="eoc__IsInSightPyramid" />
+    </Mapping>
+
     <!-- The trajectory object a projectile path check builds on its stack (FUN_141f5b7f0); slot 0 destroys, 1 initialises, 3 samples with a callback. -->
     <Mapping Name="eoc::ProjectileTrajectory::VMT" AllowFail="true">
       @vmt 48 8d 05 ?? ?? ?? ?? // lea rax, eoc__ProjectileTrajectory__VMT

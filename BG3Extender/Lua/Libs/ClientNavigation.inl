@@ -181,7 +181,7 @@ static char const* BuildHover(lua_State* L,PlayerPickingHelper* picking,glm::vec
         helpers->GetRawComponent(*target,ExtComponentType::Death)!=nullptr));
     return nullptr;
 }
-// Shared by the spell checks below (GetHitChance, ValidateFrom, ProjectilePathFrom).
+// Shared by the spell checks below (GetHitChance, ValidateFrom, ProjectilePathFrom, SightAt).
 struct NeededSymbol { void const* Symbol; char const* Name; };
 // The name of the first symbol a check needs that the mappings left null, or nullptr.
 static char const* MissingSymbol(std::initializer_list<NeededSymbol> needed) {
@@ -744,6 +744,99 @@ UserReturn ProjectilePathFrom(lua_State* L,EntityHandle caster,FixedString spell
     lua::setfield(L,"Template",templateName);
     return 1;
 }
+// What a creature would make of a spot, by the game's own tests (read on bg3_dx11, Patch 8).
+// Obscurity is the light at position, 1 clear, 2 lightly, 3 heavily obscured (ObscuredState):
+// the function behind the cursor's sun (ecl::GetObscuredStateAtPosition, from the observer's
+// level); it depends on the position alone. With target, the character that would stand
+// there: InPyramid is the observer's sight cone within its range, prepared as the Thoth
+// condition IsInSightPyramid prepares it (SightData's Sight, FOV and VerticalFOV, the
+// Transform's feet and facing); LineOfSight is the sight check the attack of opportunity
+// preview makes from each observer to the mover (eoc::HasLineOfSight, mask 0x1055, with the
+// observer's eye height and the target's bound). Also Distance from the observer's feet, and
+// Sight, FOV, VerticalFOV and DarkvisionRange for the caller's rule. Read-only.
+// Or nil and the reason: "missing symbol <name>", "no world", "observer is not a live entity",
+// "target is not a live entity", "invalid position", "observer has no level",
+// "observer has no transform", "observer has no sight data", "no spell preview system",
+// "level table is empty", "observer's level not loaded".
+UserReturn SightAt(lua_State* L,EntityHandle observer,glm::vec3 position,std::optional<EntityHandle> target) {
+    graph::RequireUpdate(L);
+    auto fail=[L](STDString const& reason) { lua::push(L,nullptr); lua::push(L,reason); return 2; };
+    auto const& sym=GetStaticSymbols();
+    if(auto missing=MissingSymbol({
+        {sym.ecl__GetObscuredStateAtPosition,"ecl::GetObscuredStateAtPosition"},
+        {sym.eoc__IsInSightPyramid,"eoc::IsInSightPyramid"},{sym.eoc__HasLineOfSight,"eoc::HasLineOfSight"},
+        {sym.ecl__GetEntityLevel,"ecl::GetEntityLevel"}})) return fail(STDString("missing symbol ")+missing);
+    auto helpers=&State::FromLua(L)->GetEntitySystemHelpers();
+    auto world=helpers->GetEntityWorld();
+    if(!world) return fail("no world");
+    if(!world->IsValid(observer)) return fail("observer is not a live entity");
+    if(target && !world->IsValid(*target)) return fail("target is not a live entity");
+    if(!IsFinite(position)) return fail("invalid position");
+    auto level=helpers->GetComponent<bg3se::LevelComponent>(observer);
+    if(!level) return fail("observer has no level");
+
+    using ObscuredProc=uint8_t (FixedString const* level,glm::vec3 const* position);
+    uint8_t obscurity=((ObscuredProc*)sym.ecl__GetObscuredStateAtPosition)(&level->LevelName,&position);
+    if(!target) {
+        lua_createtable(L,0,1);
+        lua::setfield(L,"Obscurity",(int)obscurity);
+        return 1;
+    }
+
+    auto transform=helpers->GetComponent<bg3se::TransformComponent>(observer);
+    if(!transform) return fail("observer has no transform");
+    auto sight=helpers->GetComponent<bg3se::sight::DataComponent>(observer);
+    if(!sight) return fail("observer has no sight data");
+    // The Thoth runtime (FUN_141167680): range first, inclusive, from the feet; then the cone,
+    // facing -(q * +Z) with q * +Y up, the angles in degrees turned to radians.
+    glm::vec3 origin=transform->Transform.Translate;
+    glm::quat const& q=transform->Transform.RotationQuat;
+    glm::vec3 forward=-(q*glm::vec3(0.0f,0.0f,1.0f));
+    glm::vec3 up=q*glm::vec3(0.0f,1.0f,0.0f);
+    glm::vec3 offset=position-origin;
+    float distance2=glm::dot(offset,offset);
+    bool inPyramid=false;
+    if(distance2<=sight->Sight*sight->Sight) {
+        using PyramidProc=bool (glm::vec3 const* origin,glm::vec3 const* target,glm::vec3 const* forward,glm::vec3 const* up,float fov,float verticalFov);
+        inPyramid=((PyramidProc*)sym.eoc__IsInSightPyramid)(&origin,&position,&forward,&up,
+            glm::radians(sight->FOV),glm::radians(sight->VerticalFOV));
+    }
+
+    // The attack of opportunity check (FUN_141b2d3b0) asks with references that look their
+    // components up themselves (+0x80 / +0x40), the level's sight raycaster (+0x88) and AI
+    // grid (+0x80), and no range or ray options beyond the game's sight mask.
+    // The level as ProjectilePathFrom finds it, through the spell preview system's table.
+    auto view=WorldView(world);
+    uint64_t observerHandle=observer.Handle;
+    char const* noLevel=nullptr;
+    auto gameLevel=EntityLevel(L,view.data(),&observerHandle,"observer's level not loaded",&noLevel);
+    if(!gameLevel) return fail(noLevel);
+    alignas(16) uint8_t observerRef[0x90]{};
+    *reinterpret_cast<uint64_t*>(observerRef)=observerHandle;
+    *reinterpret_cast<void**>(observerRef+0x08)=world;
+    *reinterpret_cast<int32_t*>(observerRef+0x70)=-1;
+    observerRef[0x80]=1;
+    alignas(16) uint8_t targetRef[0x50]{};
+    *reinterpret_cast<uint64_t*>(targetRef)=target->Handle;
+    *reinterpret_cast<void**>(targetRef+0x08)=world;
+    *reinterpret_cast<int32_t*>(targetRef+0x30)=-1;
+    targetRef[0x40]=1;
+    using SightProc=bool (void* observer,glm::vec3 const* observerPosition,void* target,glm::vec3 const* targetPosition,
+        void* raycaster,void* grid,bool altRange,bool thirdRay,uint16_t flags,bool skipRange,bool useBaseSight);
+    bool lineOfSight=((SightProc*)sym.eoc__HasLineOfSight)(observerRef,&origin,targetRef,&position,
+        *(void**)(gameLevel+0x88),*(void**)(gameLevel+0x80),false,false,0x1055,false,false);
+
+    lua_createtable(L,0,8);
+    lua::setfield(L,"Obscurity",(int)obscurity);
+    lua::setfield(L,"InPyramid",inPyramid);
+    lua::setfield(L,"LineOfSight",lineOfSight);
+    lua::setfield(L,"Distance",std::sqrt(distance2));
+    lua::setfield(L,"Sight",sight->Sight);
+    lua::setfield(L,"FOV",sight->FOV);
+    lua::setfield(L,"VerticalFOV",sight->VerticalFOV);
+    lua::setfield(L,"DarkvisionRange",sight->DarkvisionRange);
+    return 1;
+}
 // Prepare a world target through vanilla task priority functions, then use the
 // controller's native task installation routine. Its next normal update calls
 // Enter/Update on the selected task. No OS pointer, synthetic click or placement.
@@ -894,6 +987,7 @@ void RegisterNavigationLib() {
     MODULE_FUNCTION(GetHitChance)
     MODULE_FUNCTION(ValidateFrom)
     MODULE_FUNCTION(ProjectilePathFrom)
+    MODULE_FUNCTION(SightAt)
     END_MODULE()
 }
 END_NS()

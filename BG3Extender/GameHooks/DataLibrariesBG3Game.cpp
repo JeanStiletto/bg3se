@@ -197,6 +197,9 @@ namespace bg3se
         SYM_OFF(eoc__AiGrid__GetTileFlags);
         SYM_OFF(eoc__CanBlockProjectiles);
         SYM_OFF(eoc__IsProjectileBlocker);
+        SYM_OFF(ecl__GetObscuredStateAtPosition);
+        SYM_OFF(eoc__IsInSightPyramid);
+        SYM_OFF(eoc__HasLineOfSight);
 
         SYM_OFF(eoc__BoostPrototypeManager);
 

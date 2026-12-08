@@ -111,6 +111,9 @@ struct StaticSymbols : Noncopyable<StaticSymbols>
     void* eoc__AiGrid__GetTileFlags{ nullptr };
     void* eoc__CanBlockProjectiles{ nullptr };
     void* eoc__IsProjectileBlocker{ nullptr };
+    void* ecl__GetObscuredStateAtPosition{ nullptr };
+    void* eoc__IsInSightPyramid{ nullptr };
+    void* eoc__HasLineOfSight{ nullptr };
 
     stats::StatusPrototypeManager** eoc__StatusPrototypeManager{ nullptr };
     stats::StatusPrototype__InitProc* eoc__StatusPrototype__Init{ nullptr };

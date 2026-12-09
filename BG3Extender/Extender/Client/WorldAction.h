@@ -40,11 +40,21 @@ private:
 // Nautiloid: item = 1 with Item, Tooltip and PlaceableEntity; corpse = 2 with only
 // DeadCharacter. In the executable, ItemUse's GetPriority requires
 // Inner[0].Item == Inner[0].Tooltip, and Dialog's GetPriority takes its target from
-// Inner[0].Tooltip alone, so living characters carry it too. Their hit-kind value
-// has not been observed and stays zero. Live 2026-12-03: an item written as a
-// living character (Character = Tooltip = the item, kind 0), then the pad's X, hung
-// the game in its own update.
-enum class HitKind : uint8_t { Character = 0, Item = 1, Corpse = 2 };
+// Inner[0].Tooltip alone, so living characters carry it too. Live 2026-12-03: an
+// item written as a living character (Character = Tooltip = the item), then the
+// pad's X, hung the game in its own update.
+//
+// Flags is two bits, not a kind number (read in bg3_dx11.exe, 2026-12-09): bit 0 an
+// item, bit 1 a character, living or dead; which handle is filled tells the two
+// apart. The mouse's raycast job sets 2 for every character it hits (0x141c44a81)
+// and 1 for an item (0x141c44c73); the game's own hover for a chosen entity
+// (0x141c49310) writes Character, Tooltip and field_58 and sets 2 (0x141c495d7).
+// Until then a living character was written with 0, a guess: attacks worked, but
+// the game's ContextMenu on a party member opened nothing and its cursor took the
+// hit for ground ("target point unreachable").
+enum class HitKind : uint8_t { Character, Item, Corpse };
+
+inline uint8_t HitFlags(HitKind kind) { return kind == HitKind::Item ? 1 : 2; }
 
 inline HitKind ClassifyHit(bool isCharacter, bool isDead) {
     if (!isCharacter) return HitKind::Item;
@@ -79,7 +89,7 @@ template<class Inner, class Handle, class Vec> void AimHover(Inner& inner, Handl
         inner.PlaceableObject = inner.PlaceableEntity = target;
         break;
     }
-    hit.Flags = static_cast<uint8_t>(kind);
+    hit.Flags = HitFlags(kind);
     inner.Inner[0] = inner.Inner[1] = hit;
 }
 }

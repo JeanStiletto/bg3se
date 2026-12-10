@@ -227,7 +227,7 @@ UserReturn MouseOver(lua_State* L)
         return 2;
     }
     auto const& ui = (*resources)->UI->NoesisUIManager;
-    lua_createtable(L, 0, 9);
+    lua_createtable(L, 0, 11);
     lua::setfield(L, "OverUI", ui.MouseOverUI != 0);
     lua::setfield(L, "PointOverUI", ui.PointOverUI != 0);
     lua::setfield(L, "MouseX", ui.LastMouseX);
@@ -236,6 +236,12 @@ UserReturn MouseOver(lua_State* L)
     lua::setfield(L, "ViewY", ui.ViewMousePosition[1]);
     lua::setfield(L, "Width", ui.ScreenWidth);
     lua::setfield(L, "Height", ui.ScreenHeight);
+    // The game's own pointer (GameCursor), which the view position follows every frame.
+    auto cursorRef = GetStaticSymbols().ls__gCursor;
+    if (cursorRef && *cursorRef) {
+        lua::setfield(L, "CursorX", (*cursorRef)->Position.x);
+        lua::setfield(L, "CursorY", (*cursorRef)->Position.y);
+    }
     auto over = static_cast<Noesis::BaseObject*>(ui.DirectlyOver);
     if (over && Noesis::TypeHelpers::IsDescendantOf(over->GetClassType(), Noesis::gStaticSymbols.TypeClasses.Visual.Type)) {
         lua::MakeObjectRef(L, static_cast<Noesis::Visual*>(over));

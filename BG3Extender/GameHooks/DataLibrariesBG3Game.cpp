@@ -154,6 +154,7 @@ namespace bg3se
         SYM_OFF(App__LoadGraphicSettings);
         SYM_OFF(ls__gInputManager);
         SYM_OFF(ls__InputManager__DispatchEvent);
+        SYM_OFF(ls__gCursor);
 
         SYM_OFF(ecs__EntityWorld__Update);
         SYM_OFF(ecs__EntityWorld__FlushECBs);

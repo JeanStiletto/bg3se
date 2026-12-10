@@ -323,6 +323,16 @@
       <Target Type="Absolute" Offset="@target" Symbol="ls__InputManager__DispatchEvent" />
     </Mapping>
 
+    <!-- The game's pointer position (GameCursor), as NoesisUIManager's hit test reads it before
+         deciding whether the pointer is over the interface (MouseOverUI). -->
+    <Mapping Name="ls::gCursor" AllowFail="true">
+      48 8b 9f 88 00 00 00 // mov     rbx, [rdi+88h]; NoesisUIManager.DirectlyOver
+      @ref1 48 8b 05 ?? ?? ?? ?? // mov     rax, cs:ls__gCursor
+      f3 0f 2c 30 // cvttss2si esi, dword ptr [rax]
+      f3 0f 2c 68 04 // cvttss2si ebp, dword ptr [rax+4]
+      <Target Type="Indirect" Offset="@ref1" Symbol="ls__gCursor" />
+    </Mapping>
+
     <!-- Sig: Ref to esv::platform::MovementSystemID -->
     <Mapping Name="esv::GameStateThreaded::GameStateWorker::DoWork" Critical="true">
       48 8b c4 // mov     rax, rsp

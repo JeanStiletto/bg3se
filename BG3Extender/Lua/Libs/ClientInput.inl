@@ -1,5 +1,7 @@
 #include <Extender/ScriptExtender.h>
 #include <GameDefinitions/Input.h>
+#include <GameDefinitions/Resources.h>
+#include <GameDefinitions/UI.h>
 #include <Extender/Client/GraphInput.h>
 
 /// <lua_module>Input</lua_module>
@@ -124,6 +126,37 @@ STDString ListenerName(void const* listener)
     return name;
 }
 
+// One event through the game's dispatch of fired input events, built as the raw input handler
+// builds it, and, as that handler does after it, the listener that took a press holds the event
+// (the event's slot for the player), so the release reaches it.
+InputDispatchResult Dispatch(bg3se::input::InputManager* manager, InputDispatchProc* dispatch,
+    bg3se::input::InputEventDesc* desc, uint8_t playerIndex, bg3se::input::InputDeviceId deviceId,
+    InputType type, bg3se::input::InputValue oldValue, bg3se::input::InputValue newValue, InputRawType inputId)
+{
+    bg3se::input::FireEventDesc fire{};
+    fire.EventDesc = desc;
+    fire.PlayerIndex = playerIndex;
+    fire.Event.EventId = desc->EventID;
+    fire.Event.DeviceId = deviceId;
+    fire.Event.InputPlayerIndex = playerIndex;
+    fire.Event.Type = type;
+    fire.Event.OldValue = oldValue;
+    fire.Event.NewValue = newValue;
+    fire.Event.WasPreferred = false;
+    fire.DeviceId = deviceId;
+    fire.InputId = inputId;
+
+    InputDispatchRange range{ &fire, &fire + 1 };
+    InputDispatchResult result{};
+    dispatch(manager, &result, &range, false);
+    if (result.Handled && result.Listener && result.Fired.EventDesc
+        && (result.Fired.Event.NewValue.State == InputState::Pressed
+            || (result.Fired.Event.Type == InputType::ValueChange && result.Fired.Event.NewValue.Value2 > 0.0f))) {
+        result.Fired.EventDesc->EventListeners[result.Fired.PlayerIndex] = result.Listener;
+    }
+    return result;
+}
+
 // Fires an input event by its InputDefinitions name ("ContextMenu") for a local player, as the
 // game does once a key bound to it is pressed or released. No raw input is made: an injected key
 // or click is dropped while its device belongs to no player (after the pad, the keyboard and
@@ -182,47 +215,92 @@ UserReturn FireInputEvent(lua_State* L, FixedString name, bool pressed, std::opt
     auto deviceId = (bg3se::input::InputDeviceId)device.value_or((int)bg3se::input::EInputDeviceId::Mouse);
     bg3se::input::InputValue on{ 1.0f, 0.0f, InputState::Pressed };
     bg3se::input::InputValue off{ 0.0f, 0.0f, InputState::Released };
-
-    bg3se::input::FireEventDesc fire{};
-    fire.EventDesc = desc;
-    fire.PlayerIndex = playerIndex;
-    fire.Event.EventId = desc->EventID;
-    fire.Event.DeviceId = deviceId;
-    fire.Event.InputPlayerIndex = playerIndex;
-    fire.Event.Type = pressed ? InputType::Press : InputType::Release;
-    fire.Event.OldValue = pressed ? off : on;
-    fire.Event.NewValue = pressed ? on : off;
-    fire.Event.WasPreferred = false;
-    fire.DeviceId = deviceId;
     // The raw input is the one the player's own binding of this event has on that device (Action1:
     // the left mouse button, ContextMenu: the right one), as the raw handler passes the input it
     // matched. A binding without modifiers is preferred; with none found the old default stays.
     auto boundInput = BoundInput(manager, desc->EventID, playerIndex, deviceId);
-    fire.InputId = boundInput ? *boundInput
+    auto inputId = boundInput ? *boundInput
         : (deviceId == (bg3se::input::InputDeviceId)bg3se::input::EInputDeviceId::Mouse
             ? InputRawType::right2 : InputRawType::enter);
 
     auto holder = desc->EventListeners[playerIndex];
     bool held = holder != nullptr;
     auto holderName = ListenerName(holder);
-    InputDispatchRange range{ &fire, &fire + 1 };
-    InputDispatchResult result{};
-    dispatch(manager, &result, &range, false);
-
-    // As the raw input handler does after it: the listener that took a press holds the event
-    // (the event's slot for the player), so the release reaches it.
-    if (result.Handled && result.Listener && result.Fired.EventDesc
-        && (result.Fired.Event.NewValue.State == InputState::Pressed
-            || (result.Fired.Event.Type == InputType::ValueChange && result.Fired.Event.NewValue.Value2 > 0.0f))) {
-        result.Fired.EventDesc->EventListeners[result.Fired.PlayerIndex] = result.Listener;
-    }
+    auto result = Dispatch(manager, dispatch, desc, playerIndex, deviceId,
+        pressed ? InputType::Press : InputType::Release, pressed ? off : on, pressed ? on : off, inputId);
     char detail[384];
     snprintf(detail, sizeof(detail),
         "id=%d type=0x%x flags=0x%x held=%s%s input=%d%s handled=%s by=%s device=%d/%d kbm-in-pad=%s",
         desc->EventID, (unsigned)desc->Type, desc->Flags, held ? "yes by " : "no", held ? holderName.c_str() : "",
-        (int)fire.InputId, boundInput ? "" : " (default)", result.Handled ? "yes" : "no",
+        (int)inputId, boundInput ? "" : " (default)", result.Handled ? "yes" : "no",
         ListenerName(result.Listener).c_str(), manager->PlayerDevices[playerIndex],
         (int)manager->PlayerDeviceIDs[playerIndex], manager->ControllerAllowKeyboardMouseInput ? "yes" : "no");
+    lua::push(L, true);
+    lua::push(L, detail);
+    return 2;
+}
+
+// The event the game's interface takes as the mouse having moved: NoesisUIManager's input handler
+// (0x1420c3660 in Patch 8 HF10) answers UIMouseMove (event 0x4e then) from the mouse by passing the
+// game's pointer position to the Noesis view's MouseMove, which finds the element under it, and by
+// working out again whether the pointer is over the interface (MouseOverUI). Nothing else refreshes
+// either. It is found by name, as the game registers it, so a patch that renumbers the events
+// cannot turn the motion into some other action.
+constexpr std::string_view UIMouseMotionEvent = "UIMouseMove";
+
+// Rests the game's pointer at x, y (window pixels) and tells the game it moved, by its own mouse
+// motion event, so the interface finds what is under it as after a real move. The OS pointer is
+// not moved, and no SDL event is made. A keyboard player's pointer rests where it was last left,
+// and the game sends every click there first: one session's clicks all went to the action bar's
+// background under it and did nothing (2026-12-10). Returns whether it moved, and what the game
+// was told: the motion event's name and id and what the dispatch answered, or why not ("no
+// cursor": the ls::gCursor mapping failed; "no dispatch"; "no motion event").
+UserReturn RestCursor(lua_State* L, float x, float y)
+{
+    if (!bg3se::graph::InClientUpdate) {
+        luaL_error(L, "Ext.Input.RestCursor requires the client update callback");
+    }
+    auto cursorRef = GetStaticSymbols().ls__gCursor;
+    auto cursor = cursorRef ? *cursorRef : nullptr;
+    if (!cursor) {
+        lua::push(L, false);
+        lua::push(L, "no cursor");
+        return 2;
+    }
+    auto manager = *GetStaticSymbols().ls__gInputManager;
+    auto dispatch = (InputDispatchProc*)GetStaticSymbols().ls__InputManager__DispatchEvent;
+    if (!manager || !dispatch) {
+        lua::push(L, false);
+        lua::push(L, "no dispatch");
+        return 2;
+    }
+    bg3se::input::InputEventDesc* desc{ nullptr };
+    for (auto it = manager->InputDefinitions.begin(); it != manager->InputDefinitions.end(); ++it) {
+        auto const& eventName = it.Value().EventName;
+        if (std::string_view(eventName.data(), eventName.size()) == UIMouseMotionEvent) {
+            desc = &it.Value();
+            break;
+        }
+    }
+    if (!desc) {
+        lua::push(L, false);
+        lua::push(L, "no motion event");
+        return 2;
+    }
+
+    cursor->Position = glm::vec2(x, y);
+    bg3se::input::InputValue still{ 0.0f, 0.0f, InputState::Released };
+    auto mouse = (bg3se::input::InputDeviceId)bg3se::input::EInputDeviceId::Mouse;
+    auto result = Dispatch(manager, dispatch, desc, 0, mouse, InputType::ValueChange, still, still, InputRawType::motion);
+    // The motion works MouseOverUI out again only when the pointer lands on an element; over the
+    // world the old answer would stand. The UI manager's frame update works it out again when
+    // Flags2 bit 2 is set, as its mouse button handler (0x1420c2af0) sets it, so it is set here too.
+    auto resources = GetStaticSymbols().ls__gGlobalResourceManager;
+    if (resources && *resources && (*resources)->UI) (*resources)->UI->NoesisUIManager.Flags2 |= 2;
+    char detail[192];
+    snprintf(detail, sizeof(detail), "%.*s id=%d type=0x%x handled=%s by=%s",
+        (int)desc->EventName.size(), desc->EventName.data(), desc->EventID, (unsigned)desc->Type,
+        result.Handled ? "yes" : "no", ListenerName(result.Listener).c_str());
     lua::push(L, true);
     lua::push(L, detail);
     return 2;
@@ -243,6 +321,7 @@ void RegisterInputLib()
     MODULE_FUNCTION(InjectKeyUp)
     MODULE_FUNCTION(InjectRawInput)
     MODULE_FUNCTION(FireInputEvent)
+    MODULE_FUNCTION(RestCursor)
     MODULE_FUNCTION(GetInputManager)
     END_MODULE()
 }

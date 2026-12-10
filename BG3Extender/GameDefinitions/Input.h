@@ -140,6 +140,17 @@ struct FireEventDesc
 	int32_t field_34;
 };
 
+// The game's pointer (ls::gCursor, a 0x14-byte object): its position in window pixels, written by
+// the SDL pump on mouse motion and by nothing else. NoesisUIManager hit-tests the interface there
+// (MouseOverUI) and copies it into ViewMousePosition every frame (Patch 8 HF10: 0x14057aaa0 writes
+// it, 0x1420c3ef0 and 0x1420c2fd0 read it).
+struct GameCursor
+{
+	glm::vec2 Position;
+	uint64_t field_8;
+	uint8_t field_10;
+};
+
 
 struct HoldRepeatEventDesc
 {

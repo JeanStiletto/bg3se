@@ -601,7 +601,8 @@ UserReturn ProjectilePathFrom(lua_State* L,EntityHandle caster,FixedString spell
     new(targeting+offsetof(SpellCastTargeting,field_154)) std::optional<glm::vec3>(standing);
     uint64_t row[7]={(uint64_t)targeting,0,(uint64_t)&casterHandle,0,0,casterHandle,0};
     using LaunchProc=void* (void* out,void* view,uint64_t const* row,bg3se::stats::SpellPrototype* spell,uint8_t const* spellType,glm::vec3 const* aim);
-    alignas(16) uint8_t launchOut[0x20]{};
+    // The game hands this call a 0x30-byte slot of its own frame; room for more costs nothing.
+    alignas(16) uint8_t launchOut[0x40]{};
     ((LaunchProc*)sym.ecl__SpellPreview__GetLaunchPosition)(launchOut,view.data(),row,proto,&spellType,&aim);
     entry.LaunchPosition=*reinterpret_cast<glm::vec3 const*>(launchOut);
     entry.LaunchBasePosition=*reinterpret_cast<glm::vec3 const*>(launchOut+sizeof(glm::vec3));

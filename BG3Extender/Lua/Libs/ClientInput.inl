@@ -103,6 +103,8 @@ std::optional<InputRawType> BoundInput(bg3se::input::InputManager* manager, int 
     for (auto const& binding : *bindings) {
         // A slot the table keeps free is -1 on -1.
         if (binding.InputId == (InputRawType)0xffff) continue;
+        // A misread table once gave 260; the raw inputs end at NumRawInputs.
+        if ((unsigned)binding.InputId >= bg3se::input::NumRawInputs) continue;
         int rank = 0;
         if (binding.DeviceId == deviceId) rank = 4;
         else if (keyboardOrMouse(binding.DeviceId) && keyboardOrMouse(deviceId)) rank = 2;

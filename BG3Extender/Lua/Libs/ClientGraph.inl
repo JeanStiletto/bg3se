@@ -5,6 +5,51 @@
 
 // Included after ClientUI/Module.inl: shares SE's Noesis reflection/cache and
 // value conversion without adding another engine type database.
+
+BEGIN_NS(graph)
+
+// What GraphInput.h's UpdateScope holds: each element once, in the order it was handed out.
+struct HandedOut {
+    std::vector<Noesis::Ptr<Noesis::BaseRefCounted>> held;
+    std::unordered_set<Noesis::BaseRefCounted const*> seen;
+};
+
+HandedOut& GetHandedOut() { static HandedOut handedOut; return handedOut; }
+
+void HoldHandedOut(Noesis::BaseObject const* object)
+{
+    // Boxed values, event arguments and types are no counted objects; there is nothing to hold.
+    if (!Noesis::TypeHelpers::IsDescendantOf(object->GetClassType(),
+        Noesis::gStaticSymbols.TypeClasses.BaseRefCounted.Type)) return;
+    auto counted = static_cast<Noesis::BaseRefCounted const*>(object);
+    // An object without a reference is being built or torn down; holding it would destroy it.
+    if (counted->GetNumReferences() < 1) return;
+    auto& handedOut = GetHandedOut();
+    if (!handedOut.seen.insert(counted).second) return;
+    handedOut.held.emplace_back(const_cast<Noesis::BaseRefCounted*>(counted));
+}
+
+void ReleaseHandedOut()
+{
+    auto& handedOut = GetHandedOut();
+    // The last handed out goes first, so a child is let go before the parent that held it.
+    while (!handedOut.held.empty()) {
+        auto& last = handedOut.held.back();
+        if (last->GetNumReferences() == 1) {
+            // Only this hold was left: without it, a read of this element in the update would
+            // have gone into freed memory. Said once per element class.
+            static std::unordered_set<Noesis::TypeClass const*> noted;
+            auto type = last->GetClassType();
+            if (noted.insert(type).second)
+                WARN("[graph] Held a %s past the end of its screen until the update was over", type->GetName());
+        }
+        handedOut.held.pop_back();
+    }
+    handedOut.seen.clear();
+}
+
+END_NS()
+
 /// <lua_module>Graph</lua_module>
 BEGIN_NS(ecl::lua::graph)
 

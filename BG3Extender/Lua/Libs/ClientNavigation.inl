@@ -62,17 +62,21 @@ UserReturn SampleSurface(lua_State* L,glm::vec3 position) {
     lua::push(L,tile->Flags.GetGroundSurface()); lua::push(L,tile->Flags.GetCloudSurface()); return 4;
 }
 // The AI grid tile at a full 3D position, as the wall radar reads it: its flags, its ground
-// and cloud surfaces and its floor heights, in a table of its own. Ext.Level.GetTileDebugInfo
+// and cloud surfaces, its floor heights and its ground material (MaterialType, whose names are
+// the states of the footstep events' Material_Type switch), in a table of its own. Ext.Level.GetTileDebugInfo
 // fills one shared record and returns it unchanged when no tile is found, so a miss read as
-// the tile asked before; here a miss is nil and why. A blocked tile is an answer, not a refusal.
+// the tile asked before; here a miss is nil and why. A tile flagged WalkBlock or any other
+// blocking flag is an answer, not a refusal; a Blocker tile is not, since ToTilePos skips it,
+// so it comes back as "no navigation tile", as it has no height in GetHeightsAt either.
 UserReturn SampleTile(lua_State* L,glm::vec3 position) {
     graph::RequireUpdate(L); auto grid=lua::level::GetAiGrid(L);
     AiSubgrid* subgrid{}; AiTilePos tilePos{}; AiGridTile const* tile{};
     if(!grid || !grid->ToTilePos(AiGrid::ToWorldPos(position),subgrid,tilePos,tile) || !tile || !subgrid) {
         lua::push(L,nullptr); lua::push(L,STDString("no navigation tile")); return 2;
     }
-    lua_createtable(L,0,5);
+    lua_createtable(L,0,6);
     lua::setfield(L,"Flags",tile->Flags.GetFlags());
+    lua::setfield(L,"Material",tile->Flags.GetMaterial());
     lua::setfield(L,"GroundSurface",tile->Flags.GetGroundSurface());
     lua::setfield(L,"CloudSurface",tile->Flags.GetCloudSurface());
     lua::setfield(L,"MinHeight",subgrid->Translate.y+tile->GetLocalMinHeight());

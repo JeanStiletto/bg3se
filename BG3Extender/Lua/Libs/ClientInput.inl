@@ -79,6 +79,38 @@ static_assert(offsetof(InputDispatchResult, Handled) == 0x38 && offsetof(InputDi
 using InputDispatchProc = InputDispatchResult* (bg3se::input::InputManager* self, InputDispatchResult* result,
     InputDispatchRange* range, bool debug);
 
+// The raw input a local player's binding of an event has on a device (InputScheme.InputBindings):
+// the same device first, then the other of keyboard and mouse, which share one player; a binding
+// without modifiers before one with them. None when the event has no binding there.
+std::optional<InputRawType> BoundInput(bg3se::input::InputManager* manager, int eventId, uint8_t playerIndex,
+    bg3se::input::InputDeviceId deviceId)
+{
+    // Walked rather than looked up: a lookup divides by the bucket count, an empty table has none.
+    auto& byEvent = manager->InputScheme.InputBindings[playerIndex];
+    bg3se::LegacyArray<bg3se::input::InputBinding>* bindings{ nullptr };
+    for (auto it = byEvent.begin(); it != byEvent.end(); ++it) {
+        if (it.Key() == (bg3se::input::InputEventId)eventId) { bindings = &it.Value(); break; }
+    }
+    if (!bindings) return {};
+    auto keyboardOrMouse = [](bg3se::input::InputDeviceId id) {
+        return id == (bg3se::input::InputDeviceId)bg3se::input::EInputDeviceId::Key
+            || id == (bg3se::input::InputDeviceId)bg3se::input::EInputDeviceId::Mouse;
+    };
+    std::optional<InputRawType> best;
+    int bestRank = 0;
+    for (auto const& binding : *bindings) {
+        // A slot the table keeps free is -1 on -1.
+        if (binding.InputId == (InputRawType)0xffff) continue;
+        int rank = 0;
+        if (binding.DeviceId == deviceId) rank = 4;
+        else if (keyboardOrMouse(binding.DeviceId) && keyboardOrMouse(deviceId)) rank = 2;
+        if (rank == 0) continue;
+        if ((uint32_t)binding.Modifiers == 0) rank += 1;
+        if (rank > bestRank) { bestRank = rank; best = binding.InputId; }
+    }
+    return best;
+}
+
 // Fires an input event by its InputDefinitions name ("ContextMenu") for a local player, as the
 // game does once a key bound to it is pressed or released. No raw input is made: an injected key
 // or click is dropped while its device belongs to no player (after the pad, the keyboard and
@@ -144,8 +176,13 @@ UserReturn FireInputEvent(lua_State* L, FixedString name, bool pressed, std::opt
     fire.Event.NewValue = pressed ? on : off;
     fire.Event.WasPreferred = false;
     fire.DeviceId = deviceId;
-    fire.InputId = deviceId == (bg3se::input::InputDeviceId)bg3se::input::EInputDeviceId::Mouse
-        ? InputRawType::right2 : InputRawType::enter;
+    // The raw input is the one the player's own binding of this event has on that device (Action1:
+    // the left mouse button, ContextMenu: the right one), as the raw handler passes the input it
+    // matched. A binding without modifiers is preferred; with none found the old default stays.
+    auto boundInput = BoundInput(manager, desc->EventID, playerIndex, deviceId);
+    fire.InputId = boundInput ? *boundInput
+        : (deviceId == (bg3se::input::InputDeviceId)bg3se::input::EInputDeviceId::Mouse
+            ? InputRawType::right2 : InputRawType::enter);
 
     bool held = desc->EventListeners[playerIndex] != nullptr;
     InputDispatchRange range{ &fire, &fire + 1 };
@@ -159,9 +196,9 @@ UserReturn FireInputEvent(lua_State* L, FixedString name, bool pressed, std::opt
             || (result.Fired.Event.Type == InputType::ValueChange && result.Fired.Event.NewValue.Value2 > 0.0f))) {
         result.Fired.EventDesc->EventListeners[result.Fired.PlayerIndex] = result.Listener;
     }
-    char detail[96];
-    snprintf(detail, sizeof(detail), "id=%d type=0x%x flags=0x%x held=%s", desc->EventID,
-        (unsigned)desc->Type, desc->Flags, held ? "yes" : "no");
+    char detail[128];
+    snprintf(detail, sizeof(detail), "id=%d type=0x%x flags=0x%x held=%s input=%d%s", desc->EventID,
+        (unsigned)desc->Type, desc->Flags, held ? "yes" : "no", (int)fire.InputId, boundInput ? "" : " (default)");
     lua::push(L, true);
     lua::push(L, detail);
     return 2;

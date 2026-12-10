@@ -172,12 +172,18 @@ struct [[bg3::hidden]] InputListenerGroup
 	bool IsTraversing;
 };
 
+// Six bytes in the game: the raw input, the device, the modifiers and one byte more (field_9, at 9
+// in InputBindingDesc). The binding table's arrays step by six (bg3_dx11.exe 0x14411e70e and
+// 0x14411eb84: index * 3 * 2, a slot copied as a dword and a word, an empty one -1, -1, 0). With a
+// seventh byte the struct was eight, and every binding after the first was read out of step:
+// ContextMenu's came back as raw input 260, which is none, and Action1 found none at all.
 struct InputBinding : public InputRaw
 {
 	InputModifier Modifiers;
 	uint8_t field_9;
-	uint8_t InputPlayerIndex;
 };
+
+static_assert(sizeof(InputBinding) == 6);
 
 struct InputBindingDesc
 {

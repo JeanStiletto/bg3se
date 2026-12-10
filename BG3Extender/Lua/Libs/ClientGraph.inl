@@ -210,6 +210,40 @@ UserReturn Parent(lua_State* L, Noesis::Visual const* object)
     return 1;
 }
 
+// Where the game believes the mouse is, as its UI manager keeps it: whether the pointer is over
+// the interface (MouseOverUI; PointOverUI for the pad's point), the last mouse position in window
+// pixels and in the view, the window size, and the element directly under the pointer, or nil.
+// A click on the world goes to the interface instead while the pointer rests on it, and the OS
+// pointer of a keyboard player rests wherever it was left. The offsets are the extender's own
+// (NoesisUIManager); the game's reset of that state (0x1420c2d60 in Patch 8 HF10) clears
+// DirectlyOver, MouseOverUI and PointOverUI together at the same offsets.
+UserReturn MouseOver(lua_State* L)
+{
+    RequireUI(L);
+    auto resources = GetStaticSymbols().ls__gGlobalResourceManager;
+    if (!resources || !*resources || !(*resources)->UI) {
+        lua::push(L, nullptr);
+        lua::push(L, "no UI manager");
+        return 2;
+    }
+    auto const& ui = (*resources)->UI->NoesisUIManager;
+    lua_createtable(L, 0, 9);
+    lua::setfield(L, "OverUI", ui.MouseOverUI != 0);
+    lua::setfield(L, "PointOverUI", ui.PointOverUI != 0);
+    lua::setfield(L, "MouseX", ui.LastMouseX);
+    lua::setfield(L, "MouseY", ui.LastMouseY);
+    lua::setfield(L, "ViewX", ui.ViewMousePosition[0]);
+    lua::setfield(L, "ViewY", ui.ViewMousePosition[1]);
+    lua::setfield(L, "Width", ui.ScreenWidth);
+    lua::setfield(L, "Height", ui.ScreenHeight);
+    auto over = static_cast<Noesis::BaseObject*>(ui.DirectlyOver);
+    if (over && Noesis::TypeHelpers::IsDescendantOf(over->GetClassType(), Noesis::gStaticSymbols.TypeClasses.Visual.Type)) {
+        lua::MakeObjectRef(L, static_cast<Noesis::Visual*>(over));
+        lua_setfield(L, -2, "Element");
+    }
+    return 1;
+}
+
 struct ObjectValue {
     Noesis::Type const* Type{};
     void* Value{};
@@ -629,6 +663,7 @@ void RegisterGraphLib()
     MODULE_FUNCTION(ReadAttached)
     MODULE_FUNCTION(Children)
     MODULE_FUNCTION(Parent)
+    MODULE_FUNCTION(MouseOver)
     MODULE_FUNCTION(Activate)
     MODULE_FUNCTION(ClickControl)
     MODULE_FUNCTION(RunCommand)

@@ -111,6 +111,19 @@ std::optional<InputRawType> BoundInput(bg3se::input::InputManager* manager, int 
     return best;
 }
 
+// A listener named by where its class's vtable lies in the game's executable ("exe+0x4a1b2c8"),
+// the same in every run of one game build, so the listener that took a click can be compared
+// across sessions; "nobody" when there is none.
+STDString ListenerName(void const* listener)
+{
+    if (!listener) return "nobody";
+    auto vtable = *static_cast<uintptr_t const*>(listener);
+    auto exe = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
+    char name[32];
+    snprintf(name, sizeof(name), "exe+0x%llx", (unsigned long long)(vtable - exe));
+    return name;
+}
+
 // Fires an input event by its InputDefinitions name ("ContextMenu") for a local player, as the
 // game does once a key bound to it is pressed or released. No raw input is made: an injected key
 // or click is dropped while its device belongs to no player (after the pad, the keyboard and
@@ -119,7 +132,12 @@ std::optional<InputRawType> BoundInput(bg3se::input::InputManager* manager, int 
 // Returns whether it was dispatched, and what was found on the way: "no dispatch" (the mapping
 // failed), "no event" (no such name, with the menu events there are), or the event's id, Type and
 // Flags and whether a listener held it. Whether a listener acted shows only in what the game does:
-// the dispatch result's flag read false while ContextMenu opened its menu (2026-12-04).
+// the dispatch result's flag read false while ContextMenu opened its menu (2026-12-04). So the
+// detail also says what the dispatch answered and which listener it names (ListenerName), and the
+// player's device as the input manager keeps it (PlayerDevices, PlayerDeviceIDs) with
+// ControllerAllowKeyboardMouseInput: a keyboard or mouse event in controller mode is dropped
+// unless that is set. Every left click of one session went unanswered while the game's preview
+// said yes, and the detail had no way to tell where they went (2026-12-10).
 UserReturn FireInputEvent(lua_State* L, FixedString name, bool pressed, std::optional<int> player, std::optional<int> device)
 {
     if (!bg3se::graph::InClientUpdate) {
@@ -184,7 +202,9 @@ UserReturn FireInputEvent(lua_State* L, FixedString name, bool pressed, std::opt
         : (deviceId == (bg3se::input::InputDeviceId)bg3se::input::EInputDeviceId::Mouse
             ? InputRawType::right2 : InputRawType::enter);
 
-    bool held = desc->EventListeners[playerIndex] != nullptr;
+    auto holder = desc->EventListeners[playerIndex];
+    bool held = holder != nullptr;
+    auto holderName = ListenerName(holder);
     InputDispatchRange range{ &fire, &fire + 1 };
     InputDispatchResult result{};
     dispatch(manager, &result, &range, false);
@@ -196,9 +216,13 @@ UserReturn FireInputEvent(lua_State* L, FixedString name, bool pressed, std::opt
             || (result.Fired.Event.Type == InputType::ValueChange && result.Fired.Event.NewValue.Value2 > 0.0f))) {
         result.Fired.EventDesc->EventListeners[result.Fired.PlayerIndex] = result.Listener;
     }
-    char detail[128];
-    snprintf(detail, sizeof(detail), "id=%d type=0x%x flags=0x%x held=%s input=%d%s", desc->EventID,
-        (unsigned)desc->Type, desc->Flags, held ? "yes" : "no", (int)fire.InputId, boundInput ? "" : " (default)");
+    char detail[384];
+    snprintf(detail, sizeof(detail),
+        "id=%d type=0x%x flags=0x%x held=%s%s input=%d%s handled=%s by=%s device=%d/%d kbm-in-pad=%s",
+        desc->EventID, (unsigned)desc->Type, desc->Flags, held ? "yes by " : "no", held ? holderName.c_str() : "",
+        (int)fire.InputId, boundInput ? "" : " (default)", result.Handled ? "yes" : "no",
+        ListenerName(result.Listener).c_str(), manager->PlayerDevices[playerIndex],
+        (int)manager->PlayerDeviceIDs[playerIndex], manager->ControllerAllowKeyboardMouseInput ? "yes" : "no");
     lua::push(L, true);
     lua::push(L, detail);
     return 2;

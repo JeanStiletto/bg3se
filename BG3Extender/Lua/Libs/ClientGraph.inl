@@ -574,7 +574,9 @@ bool FocusControl(lua_State* L, Noesis::FrameworkElement* control,
     auto target = keepContainer ? keepContainer.GetPtr() : control;
     reinterpret_cast<Bring*>(s.Noesis__FrameworkElement__BringIntoView)(target);
     if (!control->mView) return false;
-    bool focused = reinterpret_cast<Focus*>(s.Noesis__UIElement__Focus)(control, false);
+    // A text box is focused engaged, as a click focuses it: unengaged, it kept keyboard focus and
+    // the typed text reached its view, yet none of it arrived (heard working engaged, 2026-12-11).
+    bool focused = reinterpret_cast<Focus*>(s.Noesis__UIElement__Focus)(control, IsA(control, "TextBox"));
     if (!focused && keepContainer && keepContainer->mView)
         focused = reinterpret_cast<Focus*>(s.Noesis__UIElement__Focus)(keepContainer.GetPtr(), false);
     if (keepPrevious && keepPrevious.GetPtr() != keepHover.GetPtr()) Hover(keepPrevious.GetPtr(), "MouseLeave");

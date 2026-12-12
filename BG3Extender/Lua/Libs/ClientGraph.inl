@@ -21,15 +21,39 @@ HandedOut& GetHandedOut() { static HandedOut handedOut; return handedOut; }
 static_assert(offsetof(ui::NoesisUIManager, CS_) == 0x198);
 
 thread_local CRITICAL_SECTION* InterfaceLock{ nullptr };
+thread_local bool InterfaceBusy{ false };
 
-void LockInterface()
+// The update runs Lua, so it holds the client Lua state while it waits here. The frame update
+// can hold this lock while it waits for that same Lua state: a mod's UI event handler (MCM's
+// main menu button, 2026-12-12) is called from it, and any press on the main menu froze the game
+// with the frame update in DummyDelegate::Handler -> IncLuaRefs and the update here. So the wait
+// is bounded: past it the rest of this update leaves the interface alone (InterfaceBusy), its
+// Lua returns, the handler runs, and the next update takes the lock as usual.
+bool LockInterface()
 {
-    if (InterfaceLock || !InClientUpdate) return;
+    if (InterfaceLock || !InClientUpdate) return true;
+    if (InterfaceBusy) return false;
     auto resources = GetStaticSymbols().ls__gGlobalResourceManager;
-    if (!resources || !*resources || !(*resources)->UI) return;
-    InterfaceLock = &(*resources)->UI->NoesisUIManager.CS_;
-    EnterCriticalSection(InterfaceLock);
+    if (!resources || !*resources || !(*resources)->UI) return true;
+    auto lock = &(*resources)->UI->NoesisUIManager.CS_;
+    auto until = GetTickCount64() + 150;
+    while (!TryEnterCriticalSection(lock)) {
+        if (GetTickCount64() >= until) {
+            InterfaceBusy = true;
+            static uint64_t said = 0;
+            if (GetTickCount64() - said > 10000) {
+                said = GetTickCount64();
+                WARN("[graph] The interface stayed locked past 150 ms; this update leaves it alone");
+            }
+            return false;
+        }
+        Sleep(0);
+    }
+    InterfaceLock = lock;
+    return true;
 }
+
+void ClearInterfaceBusy() { InterfaceBusy = false; }
 
 void UnlockInterface()
 {
@@ -107,7 +131,9 @@ void RequireUpdate(lua_State* L)
     if (!bg3se::graph::InClientUpdate) {
         luaL_error(L, "Ext.Graph UI access requires the client update callback");
     }
-    bg3se::graph::LockInterface();
+    if (!bg3se::graph::LockInterface()) {
+        luaL_error(L, "Ext.Graph: the interface is busy in this update");
+    }
 }
 
 void RequireUI(lua_State* L)

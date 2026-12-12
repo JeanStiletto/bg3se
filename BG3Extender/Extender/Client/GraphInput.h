@@ -157,8 +157,10 @@ void ReleaseHandedOut();
 // game ended (2026-12-11). From the first touch of the interface in the update until every
 // element is let go, the update holds the game's lock, so its frame update waits as the game's
 // own input path makes it wait.
-void LockInterface();
+bool LockInterface();
 void UnlockInterface();
+// After a bounded wait gave up, the rest of the update leaves the interface alone; cleared as it ends.
+void ClearInterfaceBusy();
 
 // Lets the interface lock go around a call into the game's input dispatch, whose listeners may
 // wait on the UI manager's other lock while its frame update, holding that one, waits on this.
@@ -177,6 +179,7 @@ struct UpdateScope {
         if (!previous) {
             ReleaseHandedOut();
             UnlockInterface();
+            ClearInterfaceBusy();
         }
     }
 };

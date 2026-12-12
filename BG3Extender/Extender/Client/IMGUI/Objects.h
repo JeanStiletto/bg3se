@@ -1053,6 +1053,8 @@ public:
     void ToggleDebugTools(GuiDebugToolFlags flags);
     void ClientUpdate();
     void Clear();
+    // Every window a mod made, in the order they were made (BG3Access reads them aloud).
+    Array<lua::ImguiHandle> GetWindows() const;
 
 private:
     std::array<std::unique_ptr<IMGUIObjectPoolInterface>, (unsigned)IMGUIObjectType::Max + 1> pools_;

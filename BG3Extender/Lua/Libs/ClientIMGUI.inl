@@ -17,6 +17,12 @@ ImguiHandle NewWindow(lua_State* L, char const* name)
     return window;
 }
 
+/// Every window the client's mods made, open or not (BG3Access reads mod windows aloud).
+Array<ImguiHandle> GetWindows(lua_State* L)
+{
+    return ClientState::FromLua(L)->IMGUI().GetWindows();
+}
+
 void EnableDemo(lua_State* L, bool enabled)
 {
     WARN("EnableDemo() is deprecated, use ToggleDebugTools() instead");
@@ -63,6 +69,7 @@ void RegisterIMGUILib()
     DECLARE_MODULE(IMGUI, Client)
     BEGIN_MODULE()
     MODULE_FUNCTION(NewWindow)
+    MODULE_FUNCTION(GetWindows)
     MODULE_FUNCTION(EnableDemo)
     MODULE_FUNCTION(ToggleDebugTools)
     MODULE_FUNCTION(LoadFont)

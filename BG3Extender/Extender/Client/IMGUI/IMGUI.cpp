@@ -1800,6 +1800,15 @@ bool IMGUIObjectManager::DestroyRenderable(HandleType handle)
     return destroyed;
 }
 
+Array<lua::ImguiHandle> IMGUIObjectManager::GetWindows() const
+{
+    Array<lua::ImguiHandle> handles;
+    for (auto h : windows_) {
+        handles.push_back(lua::ImguiHandle(h));
+    }
+    return handles;
+}
+
 void IMGUIObjectManager::Render(DrawingContext& context)
 {
     OPTICK_EVENT(Optick::Category::Rendering);

@@ -90,17 +90,28 @@ void PathfindingSystem::Update()
 {
     OPTICK_EVENT();
     Array<PathRequest> pending;
+    Array<PathRequest> answered;
 
     for (auto& req : pendingRequests_) {
         if (ProcessRequest(req)) {
-            req.Release(levelManager_);
+            if (req.immediate_) {
+                req.Release(levelManager_);
+            } else {
+                answered.push_back(req);
+            }
         } else {
             pending.push_back(req);
         }
     }
 
     pendingRequests_ = pending;
+    // An async path is released only after its callback has run: the callback is deferred to
+    // this flush, and releasing first handed Lua a path already returned to the pool
+    // (BG3Access, 2026-12-13: InUse=false inside the callback).
     eventQueue_.Flush();
+    for (auto& req : answered) {
+        req.Release(levelManager_);
+    }
 }
 
 

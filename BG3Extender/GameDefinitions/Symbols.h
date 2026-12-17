@@ -39,7 +39,6 @@ struct StaticSymbols : Noncopyable<StaticSymbols>
     FileSystem__CollectFilesWithGlobProc* ls__FileSystem__CollectFilesWithGlob{ nullptr };
     STDString** ls__PathRoots{ nullptr };
     App__CtorProc* App__Ctor{ nullptr };
-    App__UpdatePathsProc* App__UpdatePaths{ nullptr };
 
     ecl::EoCClient** ecl__EoCClient{ nullptr };
     esv::EoCServer** esv__EoCServer{ nullptr };
@@ -59,7 +58,6 @@ struct StaticSymbols : Noncopyable<StaticSymbols>
     esv::GameStateThreaded__GameStateWorker__DoWorkProc* esv__GameStateThreaded__GameStateWorker__DoWork{ nullptr };
     ecl::GameStateMachine__UpdateProc* ecl__GameStateMachine__Update{ nullptr };
     esv::GameStateMachine__UpdateProc* esv__GameStateMachine__Update{ nullptr };
-    App__LoadGraphicSettingsProc* App__LoadGraphicSettings{ nullptr };
     input::InputManager** ls__gInputManager{ nullptr };
     void* ls__InputManager__DispatchEvent{ nullptr };
     input::GameCursor** ls__gCursor{ nullptr };
@@ -315,8 +313,9 @@ struct StaticSymbols : Noncopyable<StaticSymbols>
     ResourceBank* GetCurrentResourceBank() const;
 
     void CanonicalizePath(STDString & path) const;
+    STDString GetRootPath(PathRootType root) const;
     STDString ToPath(StringView path, PathRootType root, bool canonicalize = true) const;
-    FileReaderPin MakeFileReader(StringView path, PathRootType root = PathRootType::Data, bool canonicalize = true, FileMappingType mapping = FileMappingType::MemoryMapped, FileOpenFlags flags = FileOpenFlags::Default) const;
+    FileReaderPin MakeFileReader(StringView path, PathRootType root, bool canonicalize = true, FileMappingType mapping = FileMappingType::MemoryMapped, FileOpenFlags flags = FileOpenFlags::Default) const;
     FileReaderPin MakeFileReaderAbsolute(StringView path, FileMappingType mapping = FileMappingType::MemoryMapped, FileOpenFlags flags = FileOpenFlags::Default) const;
     void DestroyFileReader(FileReader* reader);
     bool FileExists(StringView path, PathRootType root = PathRootType::Data, bool canonicalize = true) const;

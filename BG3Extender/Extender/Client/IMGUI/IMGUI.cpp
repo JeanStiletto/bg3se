@@ -2,8 +2,8 @@
 
 #include <Extender/Client/IMGUI/IMGUI.h>
 #include <Extender/Client/IMGUI/Objects.h>
+#include <Extender/Client/IMGUI/DrawList.h>
 #include <Extender/Client/ExtensionStateClient.h>
-#include <Extender/Shared/ScriptHelpers.h>
 #include <CoreLib/Wrappers.h>
 
 // #define IMGUI_DEBUG(msg, ...) DEBUG("[IMGUI] " msg, __VA_ARGS__)
@@ -13,6 +13,7 @@
 
 #include <Extender/Client/IMGUI/Vulkan.inl>
 #include <Extender/Client/IMGUI/DX11.inl>
+#include <Extender/Client/IMGUI/DrawList.inl>
 #include <Lua/Shared/LuaMethodCallHelpers.h>
 
 BEGIN_NS(extui)
@@ -28,11 +29,27 @@ void DrawingContext::PopScaling()
     Scaling = ScalingStack.pop_last();
 }
 
+ImageReference::ImageReference()
+{}
+
 ImageReference::~ImageReference()
 {
     if (TextureHandle) {
         gExtender->IMGUI().UnregisterTexture(TextureHandle, TextureResource);
     }
+}
+
+ImageReference::ImageReference(ImageReference&& o)
+    : Size(o.Size),
+    UV0(o.UV0),
+    UV1(o.UV1),
+    TextureResource(std::move(o.TextureResource)),
+    Icon(std::move(o.Icon)),
+    TextureHandle(o.TextureHandle),
+    TextureId(o.TextureId)
+{
+    o.TextureHandle = 0;
+    o.TextureId = 0;
 }
 
 bool ImageReference::Bind(FixedString const& iconOrTexture)
@@ -756,6 +773,22 @@ lua::ImguiHandle TreeParent::AddProgressBar()
 }
 
 
+lua::ImguiHandle TreeParent::AddCustomDraw(std::optional<glm::vec2> size, std::optional<DrawList*> drawList)
+{
+    auto draw = AddChild<CustomDraw>();
+
+    if (size) {
+        draw->Size = *size;
+    }
+
+    if (drawList) {
+        draw->SetDrawList(*drawList);
+    }
+
+    return draw;
+}
+
+
 bool TreeParent::RemoveChild(lua::ImguiHandle child)
 {
     auto it = Children.find(child.Handle);
@@ -1328,7 +1361,7 @@ bool ChildWindow::BeginRender(DrawingContext& context)
 {
     ImGuiID id = ImGui::GetCurrentWindow()->GetID(Label.c_str());
     ProcessRenderSettings(context);
-    auto rendering = ImGui::BeginChildEx(Label.c_str(), id, context.Scale(ToImVec(Size)), (ImGuiWindowFlags)Flags, (ImGuiChildFlags)ChildFlags);
+    auto rendering = ImGui::BeginChildEx(Label.c_str(), id, context.Scale(ToImVec(Size)), (ImGuiChildFlags)ChildFlags, (ImGuiWindowFlags)Flags);
 
     if (rendering) {
         BeginDrawingWindow();
@@ -1705,6 +1738,60 @@ void ProgressBar::StyledRender(DrawingContext& context)
 }
 
 
+void CustomDraw::StyledRender(DrawingContext& context)
+{
+    ImGuiWindow* window = ImGui::GetCurrentWindow();
+    if (window->SkipItems || !drawList_) {
+        return;
+    }
+
+    auto avail = ImGui::GetContentRegionAvail();
+    ImVec2 size(
+        Size.x >= .0f ? context.Scale(Size.x) : avail.x,
+        Size.y >= .0f ? context.Scale(Size.y) : avail.y
+    );
+
+    ImGuiContext& g = *GImGui;
+
+    ImVec2 pos = window->DC.CursorPos;
+    ImRect bb(pos, ImVec2(pos.x + size.x, pos.y + size.y));
+    ImGui::ItemSize(size, g.Style.FramePadding.y);
+    if (!ImGui::ItemAdd(bb, 0)) {
+        return;
+    }
+
+    window->DrawList->PushClipRect(bb.GetTL(), bb.GetBR(), true);
+    drawList_->Execute(window->DrawList, &gExtender->IMGUI(), gExtender->IMGUI().GetScale(), bb);
+    window->DrawList->PopClipRect();
+}
+
+DrawList* CustomDraw::CreateDrawList()
+{
+    if (!drawList_) {
+        drawList_ = Manager->GetDrawLists().Create();
+    }
+
+    return &*drawList_;
+}
+
+DrawList* CustomDraw::GetDrawList()
+{
+    if (drawList_) {
+        return &*drawList_;
+    } else {
+        return nullptr;
+    }
+}
+
+void CustomDraw::SetDrawList(DrawList* list)
+{
+    if (list) {
+        drawList_ = DrawListRef(list);
+    } else {
+        drawList_ = DrawListRef{};
+    }
+}
+
 IMGUIObjectPoolInterface::~IMGUIObjectPoolInterface() {}
 
 IMGUIObjectManager::IMGUIObjectManager(lua::State& state)
@@ -1758,6 +1845,7 @@ IMGUIObjectManager::IMGUIObjectManager(lua::State& state)
     pools_[(unsigned)IMGUIObjectType::ColorPicker] = std::make_unique<IMGUIObjectPool<ColorPicker>>();
 
     pools_[(unsigned)IMGUIObjectType::ProgressBar] = std::make_unique<IMGUIObjectPool<ProgressBar>>();
+    pools_[(unsigned)IMGUIObjectType::CustomDraw] = std::make_unique<IMGUIObjectPool<CustomDraw>>();
 }
 
 IMGUIObjectManager::~IMGUIObjectManager()
@@ -1856,6 +1944,7 @@ void IMGUIObjectManager::ClientUpdate()
 {
     OPTICK_EVENT();
     eventQueue_.Flush();
+    drawLists_.Update();
 }
 
 void IMGUIObjectManager::Clear()
@@ -1917,9 +2006,7 @@ void IMGUIManager::InitializeUI()
     io.ConfigDebugIniSettings = gExtender->GetConfig().DeveloperMode;
 
     auto configPath = GetStaticSymbols().ToPath("imgui.ini", PathRootType::UserProfile);
-    if (!configPath.empty()) {
-        io.IniFilename = _strdup(configPath.c_str());
-    }
+    io.IniFilename = _strdup(configPath.c_str());
 
     auto getClipboardText = GImGui->PlatformIO.Platform_GetClipboardTextFn;
     auto setClipboardText = GImGui->PlatformIO.Platform_SetClipboardTextFn;
@@ -2019,7 +2106,7 @@ bool IMGUIManager::LoadFont(FontData& request)
         }
     }
 
-    auto blob = script::LoadExternalFile(path, PathRootType::Data);
+    auto blob = LoadExternalFile(path, UserPathRootType::Data);
     if (!blob) {
         OsiError("Failed to open font file: " << path);
         return false;
@@ -2047,6 +2134,51 @@ bool IMGUIManager::LoadFont(FontData& request)
 IMGUIManager::FontData* IMGUIManager::GetFont(FixedString const& name)
 {
     return fonts_.try_get(name);
+}
+
+// Measures text the same way DrawList Text() draws it; sizes and the result are in unscaled UI units
+std::optional<glm::vec2> IMGUIManager::MeasureText(StringView text, FixedString const& fontName, float size, float wrapWidth)
+{
+    FontData* fontData{ nullptr };
+    ImFont* font{ nullptr };
+    if (fontName) {
+        fontData = GetFont(fontName);
+        if (!fontData || !fontData->Font) {
+            ERR("Font '%s' is not loaded", fontName.GetString());
+            return {};
+        }
+
+        font = fontData->Font;
+    } else {
+        fontData = GetFont(GFS.strMedium);
+        if (fontData && fontData->Font) {
+            font = fontData->Font;
+        } else {
+            font = ImGui::GetIO().FontDefault;
+            if (!font && !ImGui::GetIO().Fonts->Fonts.empty()) {
+                font = ImGui::GetIO().Fonts->Fonts[0];
+            }
+        }
+    }
+
+    if (!font) {
+        ERR("No default font available to measure text size!");
+        return {};
+    }
+
+    float renderSize;
+    if (size > 0.0f) {
+        renderSize = size * scale_;
+    } else {
+        auto const& style = ImGui::GetStyle();
+        auto baseSize = fontData ? fontData->SizePixels : style.FontSizeBase;
+        renderSize = baseSize * style.FontScaleMain * style.FontScaleDpi;
+    }
+
+    auto textSize = font->CalcTextSizeA(renderSize, FLT_MAX, std::max(wrapWidth, 0.0f) * scale_, text.data(), text.data() + text.size());
+    // Round width up like ImGui::CalcTextSize() does, so the text fits into the measured area
+    textSize.x = IM_TRUNC(textSize.x + 0.99999f);
+    return glm::vec2(textSize.x / scale_, textSize.y / scale_);
 }
 
 void IMGUIManager::SetScale(float scale)
@@ -2193,6 +2325,10 @@ void IMGUIManager::UpdateStyle()
             style.*size = std::max(style.*size, 1.0f);
         }
     }
+
+    // ScaleAllSizes() truncates MouseCursorScale to 0 below combined scale 1.0, collapsing tooltip/drag-drop cursor offset.
+    style.MouseCursorScale = std::max(1.0f,
+        unscaledStyle.MouseCursorScale * requestedScale_ * requestedUiScaleMultiplier_);
 
     style.FontScaleMain = requestedScale_ * requestedFontScaleMultiplier_;
     scale_ = requestedScale_;

@@ -98,10 +98,12 @@ void ClientState::Initialize()
 void ClientState::OnUpdate(GameTime const& time)
 {
     bg3se::graph::UpdateScope graphUpdate;
+    // Before the Tick event, not after it: a box made in a Tick listener lives until the
+    // next tick instead of being freed right away
+    boxedValues_.clear();
     State::OnUpdate(time);
     replicationHooks_.PostUpdate();
     deferredUIEvents_.PostUpdate();
-    boxedValues_.clear();
 }
 
 EntityReplicationEventHooks* ClientState::GetReplicationEventHooks()

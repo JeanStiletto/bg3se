@@ -53,7 +53,13 @@ bool lua_is_linear_array(lua_State* L, int idx)
     if (!ttistable(val)) return false;
 
     auto tab = hvalue(val);
-    if (tab->lastfree) return false;
+    if (tab->lastfree) {
+        // Hash part may be allocated but hold only removed (nil-valued) entries
+        auto nodes = sizenode(tab);
+        for (unsigned i = 0; i < nodes; i++) {
+            if (!ttisnil(gval(gnode(tab, i)))) return false;
+        }
+    }
 
     // Skip trailing nil-s
     unsigned int sz;
@@ -337,6 +343,16 @@ RegistryEntry do_get(lua_State* L, int index, Overload<RegistryEntry>)
 PersistentRegistryEntry do_get(lua_State* L, int index, Overload<PersistentRegistryEntry>)
 {
     return PersistentRegistryEntry(L, index);
+}
+
+Path do_get(lua_State* L, int index, Overload<Path>)
+{
+    auto path = do_get(L, index, Overload<StringView>{});
+    if (!path.empty() && !ValidateAbsolutePath(path, PathRootType::Data, true)) {
+        luaL_error(L, "Param %d: Path is invalid or unsafe: %s", index, path.data());
+    }
+
+    return Path{ path };
 }
 
 END_NS()

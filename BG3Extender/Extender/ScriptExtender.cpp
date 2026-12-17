@@ -23,6 +23,8 @@
 #include <Extender/Shared/UserVariables.inl>
 #include <Extender/Shared/UseActions.inl>
 #include <Extender/Shared/VirtualTextures.inl>
+#include <Extender/Shared/FilesystemHelpers.inl>
+
 #if USE_OPTICK
 #include <optick_server.h>
 #endif
@@ -36,8 +38,6 @@ void InitCrashReporting();
 void ShutdownCrashReporting();
 
 decltype(ScriptExtender::CoreLibInit)* decltype(ScriptExtender::CoreLibInit)::gHook;
-decltype(ScriptExtender::AppUpdatePaths)* decltype(ScriptExtender::AppUpdatePaths)::gHook;
-decltype(ScriptExtender::AppLoadGraphicSettings)* decltype(ScriptExtender::AppLoadGraphicSettings)::gHook;
 
 std::unique_ptr<ScriptExtender> gExtender;
 
@@ -119,26 +119,6 @@ void ScriptExtender::Initialize()
     server_.Initialize();
     client_.Initialize();
 
-    DetourTransactionBegin();
-    DetourUpdateThread(GetCurrentThread());
-
-    if (GetStaticSymbols().App__Ctor != nullptr) {
-        CoreLibInit.Wrap(GetStaticSymbols().App__Ctor);
-        CoreLibInit.SetPreHook(&ScriptExtender::OnCoreLibInit, this);
-    }
-
-    if (GetStaticSymbols().App__UpdatePaths != nullptr) {
-        AppUpdatePaths.Wrap(GetStaticSymbols().App__UpdatePaths);
-        AppUpdatePaths.SetPostHook(&ScriptExtender::OnAppUpdatePaths, this);
-    }
-
-    if (GetStaticSymbols().App__LoadGraphicSettings != nullptr) {
-        AppLoadGraphicSettings.Wrap(GetStaticSymbols().App__LoadGraphicSettings);
-        AppLoadGraphicSettings.SetPostHook(&ScriptExtender::OnAppLoadGraphicSettings, this);
-    }
-
-    DetourTransactionCommit();
-
 #if USE_OPTICK
     if (config_.Optick) {
         ::Optick::Server::Enable();
@@ -170,8 +150,24 @@ void ScriptExtender::Initialize()
 
     auto app = GetStaticSymbols().AppInstance;
     if (app && *app) {
-        DEBUG("We're already past App load, triggering CoreLibInit");
-        OnCoreLibInit(nullptr);
+        // The updater loads us from its SDL_Init() hook, which runs after App construction
+        PostStartup();
+    } else if (GetStaticSymbols().App__Ctor != nullptr) {
+        // Loaded before App construction (by an older updater, or installed as DWrite.dll
+        // without an updater); GlobalAllocator may not be available yet, so wait for App::App()
+        DEBUG("Loaded before App construction; deferring post-startup initialization");
+        DetourTransactionBegin();
+        DetourUpdateThread(GetCurrentThread());
+        CoreLibInit.Wrap(GetStaticSymbols().App__Ctor);
+        CoreLibInit.SetPreHook(&ScriptExtender::OnCoreLibInit, this);
+        DetourTransactionCommit();
+
+        // App may have been constructed while the hook was being installed
+        if (app && *app) {
+            PostStartup();
+        }
+    } else {
+        ERR("App symbols not found; post-startup initialization skipped");
     }
 
     if (config_.SendCrashReports) {
@@ -420,16 +416,6 @@ void ScriptExtender::OnCoreLibInit(void * self)
     PostStartup();
 }
 
-void ScriptExtender::OnAppUpdatePaths(App* self)
-{
-    if (!config_.CustomProfile.empty() && GetStaticSymbols().ls__PathRoots) {
-        auto& gameLocalPath = GetStaticSymbols().ls__PathRoots[4];
-        if (gameLocalPath->ends_with("Baldur's Gate 3")) {
-            *gameLocalPath = gameLocalPath->substr(0, gameLocalPath->size() - 15) + config_.CustomProfile.c_str();
-        }
-    }
-}
-
 class ClientEventManagerHook
 {
 public:
@@ -488,11 +474,6 @@ public:
     uint64_t dummy{ 0 };
 };
 
-void ScriptExtender::OnAppLoadGraphicSettings(App * self)
-{
-    HookStateMachineUpdates();
-}
-
 void ScriptExtender::HookStateMachineUpdates()
 {
     if (updateHooksAdded_ || Libraries.CriticalInitializationFailed()) return;
@@ -519,16 +500,26 @@ void ScriptExtender::ClearPathOverrides()
 }
 
 
-void ScriptExtender::AddPathOverride(STDString const & path, STDString const & overriddenPath)
+bool ScriptExtender::AddPathOverride(StringView path, StringView overriddenPath)
 {
-    auto absolutePath = GetStaticSymbols().ToPath(path, PathRootType::Data);
-    auto absoluteOverriddenPath = GetStaticSymbols().ToPath(overriddenPath, PathRootType::Data);
+    auto absolutePath = GetAndValidatePath(path, PathRootType::Data);
+    if (!absolutePath) {
+        OsiError("Source path invalid or unsafe: '" << path << "'");
+        return false;
+    }
+
+    auto absoluteOverriddenPath = GetAndValidatePath(overriddenPath, PathRootType::Data);
+    if (!absoluteOverriddenPath) {
+        OsiError("Destination path invalid or unsafe: '" << overriddenPath << "'");
+        return false;
+    }
 
     std::unique_lock lock(pathOverrideMutex_);
-    pathOverrides_.insert(std::make_pair(absolutePath, absoluteOverriddenPath));
+    pathOverrides_.insert(std::make_pair(*absolutePath, *absoluteOverriddenPath));
+    return true;
 }
 
-std::optional<STDString> ScriptExtender::GetPathOverride(STDString const & path)
+std::optional<STDString> ScriptExtender::GetPathOverride(StringView path)
 {
     auto absolutePath = GetStaticSymbols().ToPath(path, PathRootType::Data);
 
@@ -545,21 +536,17 @@ FileReader * ScriptExtender::OnFileReaderCreate(FileReader__CtorProc* next, File
 {
     if (!pathOverrides_.empty()) {
         std::shared_lock lock(pathOverrideMutex_);
-        auto it = pathOverrides_.find(path.Name);
+        auto it = pathOverrides_.find(path.FullPath);
         if (it != pathOverrides_.end()) {
-            DEBUG("FileReader path override: %s -> %s", path.Name.c_str(), it->second.c_str());
-            Path overriddenPath;
-            overriddenPath.Name = it->second;
-#if !defined(OSI_EOCAPP)
-            overriddenPath.Unknown = path->Unknown;
-#endif
+            DEBUG("FileReader path override: %s -> %s", path.FullPath.c_str(), it->second.c_str());
+            Path overriddenPath{ it->second };
             lock.unlock();
             return next(self, overriddenPath, type, unknown);
         }
     }
 
-    if (path.Name.size() > 4 
-        && memcmp(path.Name.data() + path.Name.size() - 4, ".txt", 4) == 0) {
+    if (path.FullPath.size() > 4
+        && memcmp(path.FullPath.data() + path.FullPath.size() - 4, ".txt", 4) == 0) {
         statLoadOrderHelper_.OnStatFileOpened(path);
     }
 
@@ -572,6 +559,9 @@ void ScriptExtender::PostStartup()
     if (postStartupDone_) return;
 
     std::lock_guard _(globalStateLock_);
+    // Initialize() and the App::App() hook can race when the extender is loaded early
+    if (postStartupDone_) return;
+
     // We need to initialize the function library here, as GlobalAllocator isn't available in Init().
     if (Libraries.PostStartupFindLibraries()) {
         lua::InitObjectProxyPropertyMaps();

@@ -858,9 +858,14 @@ UserReturn SightAt(lua_State* L,EntityHandle observer,glm::vec3 position,std::op
 // without IgnoreGenerics; using it is also legal for IsPublicDomain and for sitting, lying,
 // standing, ladders and restraints. The client item (ecl::Item, a proxy the extender does not
 // map) is found by its component name and checked against the entity before either call.
-// Read-only. Or nil and the reason: "missing symbol <name>", "no world", "not a live entity",
+// PickUp is the item's own template's CanBePickedUp (the template both checks read): taking is
+// only an action on what can be picked up, so a bed or a chest that is illegal "to take" is
+// really one to use or to leave alone. Read-only. Or nil and the reason: "missing symbol <name>", "no world", "not a live entity",
 // "client item component unknown", "client item is not a proxy (<inline size>)", "not an item",
 // "client item names another entity", "item has no template".
+// The template fields the game's checks read, at the offsets they read them (+0x56E, +0x570).
+static_assert(offsetof(bg3se::ItemTemplate,IsPublicDomain)==0x56E,"ItemTemplate.IsPublicDomain moved");
+static_assert(offsetof(bg3se::ItemTemplate,IgnoreGenerics)==0x570,"ItemTemplate.IgnoreGenerics moved");
 UserReturn IllegalInteraction(lua_State* L,EntityHandle item) {
     graph::RequireUpdate(L);
     auto fail=[L](STDString const& reason) { lua::push(L,nullptr); lua::push(L,reason); return 2; };
@@ -883,13 +888,15 @@ UserReturn IllegalInteraction(lua_State* L,EntityHandle item) {
     if(!object) return fail("not an item");
     // Both checks read the item's entity at +0x10 and its template at +0x40.
     if(reinterpret_cast<EntityHandle const*>(object+0x10)->Handle!=item.Handle) return fail("client item names another entity");
-    if(*reinterpret_cast<void* const*>(object+0x40)==nullptr) return fail("item has no template");
+    auto itemTemplate=*reinterpret_cast<bg3se::ItemTemplate* const*>(object+0x40);
+    if(!itemTemplate) return fail("item has no template");
     using LegalProc=bool (void* item);
     bool takeLegal=((LegalProc*)sym.ecl__IsItemLegal)(object);
     bool useLegal=((LegalProc*)sym.ecl__IsItemUseLegal)(object);
-    lua_createtable(L,0,2);
+    lua_createtable(L,0,3);
     lua::setfield(L,"Take",!takeLegal);
     lua::setfield(L,"Use",!useLegal);
+    lua::setfield(L,"PickUp",itemTemplate->CanBePickedUp.Value);
     return 1;
 }
 // Prepare a world target through vanilla task priority functions, then use the

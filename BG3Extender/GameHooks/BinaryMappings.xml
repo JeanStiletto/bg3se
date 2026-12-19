@@ -1383,6 +1383,44 @@
       <Target Type="Indirect" Offset="@los" Symbol="eoc__HasLineOfSight" />
     </Mapping>
 
+    <!-- Whether taking an item is legal (FUN_141c79130 on bg3_dx11): no owner (the item needs both
+         OwnedAsLoot and OwneeCurrent), an owner in the party or recruited, or a template with
+         IgnoreGenerics (+0x570). Its negation is a world tooltip's IsStealing and a VMItem's
+         HasIllegalInteraction (FUN_1413082f0). Takes the client item, returns legal. -->
+    <Mapping Name="ecl::IsItemLegal" AllowFail="true">
+      40 53 // push rbx
+      48 83 ec 20 // sub rsp, 20h
+      48 8b d9 // mov rbx, rcx
+      e8 ?? ?? ?? ?? // call (item owner: OwnedAsLoot, then OwneeCurrent)
+      48 8b c8 // mov rcx, rax
+      48 85 c0 // test rax, rax
+      74 3a // jz legal
+      48 8b 05 ?? ?? ?? ?? // mov rax, (client game state)
+      48 8b 90 a8 01 00 00 // mov rdx, [rax+1A8h]; entity world
+      48 8b 41 10 // mov rax, [rcx+10h]; owner entity
+      48 8d 4c 24 38 // lea rcx, [rsp+38h]
+      48 89 44 24 38 // mov [rsp+38h], rax
+      <Target Type="Absolute" Offset="0" Symbol="ecl__IsItemLegal" />
+    </Mapping>
+
+    <!-- Whether using an item is legal (FUN_141c79190): legal to take, or a template that is
+         IsPublicDomain (+0x56E), or a use that is sitting, lying, standing, a ladder or a
+         restraint. The context menu asks it when taking is not legal (FUN_141fd1760). -->
+    <Mapping Name="ecl::IsItemUseLegal" AllowFail="true">
+      40 53 // push rbx
+      48 83 ec 30 // sub rsp, 30h
+      48 8b 05 ?? ?? ?? ?? // mov rax, __security_cookie
+      48 33 c4 // xor rax, rsp
+      48 89 44 24 28 // mov [rsp+28h], rax
+      48 8b 59 40 // mov rbx, [rcx+40h]; template
+      e8 ?? ?? ?? ?? // call ecl::IsItemLegal
+      84 c0 // test al, al
+      0f 85 9a 00 00 00 // jnz legal
+      38 83 6e 05 00 00 // cmp [rbx+56Eh], al; IsPublicDomain
+      0f 85 8e 00 00 00 // jnz legal
+      <Target Type="Absolute" Offset="0" Symbol="ecl__IsItemUseLegal" />
+    </Mapping>
+
     <!-- The Thoth IsInSightPyramid runtime (FUN_141167680): the cone test from feet, facing and both FOVs in radians. -->
     <Mapping Name="eoc::IsInSightPyramid" AllowFail="true">
       f3 0f 11 7c 24 28 // movss dword ptr [rsp + 0x28], xmm7

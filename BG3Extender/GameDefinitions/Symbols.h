@@ -113,6 +113,8 @@ struct StaticSymbols : Noncopyable<StaticSymbols>
     void* ecl__GetObscuredStateAtPosition{ nullptr };
     void* eoc__IsInSightPyramid{ nullptr };
     void* eoc__HasLineOfSight{ nullptr };
+    void* ecl__IsItemLegal{ nullptr };
+    void* ecl__IsItemUseLegal{ nullptr };
 
     stats::StatusPrototypeManager** eoc__StatusPrototypeManager{ nullptr };
     stats::StatusPrototype__InitProc* eoc__StatusPrototype__Init{ nullptr };

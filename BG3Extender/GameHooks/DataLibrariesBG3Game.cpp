@@ -199,6 +199,8 @@ namespace bg3se
         SYM_OFF(ecl__GetObscuredStateAtPosition);
         SYM_OFF(eoc__IsInSightPyramid);
         SYM_OFF(eoc__HasLineOfSight);
+        SYM_OFF(ecl__IsItemLegal);
+        SYM_OFF(ecl__IsItemUseLegal);
 
         SYM_OFF(eoc__BoostPrototypeManager);
 

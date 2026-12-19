@@ -2,6 +2,8 @@
 
 BEGIN_SE()
 
+// Optional arrays such as ActionResourceEntry::DiceValues need the array initializer at startup.
+static_assert(MakeDeferredTypeInitializer(Overload<std::array<int32_t, 7>>{}) == &MakeDeferredArrayType<int32_t>);
 
 StaticTypeInformation::InitializerProc* MakeDeferredTypeInitializer(Overload<Noesis::BaseCollection>)
 {

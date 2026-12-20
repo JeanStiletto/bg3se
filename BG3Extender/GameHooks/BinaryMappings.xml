@@ -306,6 +306,43 @@
       <Target Type="Indirect" Offset="@ref1" Symbol="ls__gCursor" />
     </Mapping>
 
+    <!-- The binding table's own calls, as the loader of a binding file (inputconfig_p1.json,
+         keyboard_1.json) makes them for each text of an event's list (Patch 8 HF10, bg3_dx11.exe
+         0x14411f850): the parser of a binding text ("ctrl+key:m", 0x14411f480), the setter of one
+         slot of an event's bindings (0x14411e850) and the clearer of one (0x14411eed0). The
+         Controls menu's Apply and Clear call the same setter and clearer (0x141b70c90, 0x141b70d90). -->
+    <Mapping Name="ls::InputScheme::LoadBindings" AllowFail="true">
+      48 8b d3 // mov     rdx, rbx; index in the list
+      48 8b ce // mov     rcx, rsi; the event's list
+      e8 ?? ?? ?? ?? // call    (the list's element)
+      80 78 08 04 // cmp     byte ptr [rax+8], 4; a text
+      75 ?? // jnz
+      48 8b 10 // mov     rdx, [rax]
+      48 8d 4c 24 44 // lea     rcx, [rsp+44h]; InputBinding out
+      @parse e8 ?? ?? ?? ?? // call    ls__InputScheme__ParseBinding
+      66 83 7c 24 44 ff // cmp     word ptr [rsp+44h], 0FFFFh
+      74 ?? // jz
+      44 88 7c 24 28 // mov     [rsp+28h], r15b; isDefault
+      48 8d 44 24 44 // lea     rax, [rsp+44h]
+      48 89 44 24 20 // mov     [rsp+20h], rax; binding
+      44 8b cb // mov     r9d, ebx; slot
+      4d 8b c6 // mov     r8, r14; event (its id first)
+      0f b6 54 24 40 // movzx   edx, byte ptr [rsp+40h]; player
+      49 8b cd // mov     rcx, r13; InputScheme
+      @set e8 ?? ?? ?? ?? // call    ls__InputScheme__SetBinding
+      eb ?? // jmp
+      45 84 ff // test    r15b, r15b
+      75 ?? // jnz
+      4c 63 cb // movsxd  r9, ebx; slot
+      4d 8b c6 // mov     r8, r14
+      0f b6 54 24 40 // movzx   edx, byte ptr [rsp+40h]
+      49 8b cd // mov     rcx, r13
+      @clear e8 ?? ?? ?? ?? // call    ls__InputScheme__ClearBinding
+      <Target Type="Indirect" Offset="@parse" Symbol="ls__InputScheme__ParseBinding" />
+      <Target Type="Indirect" Offset="@set" Symbol="ls__InputScheme__SetBinding" />
+      <Target Type="Indirect" Offset="@clear" Symbol="ls__InputScheme__ClearBinding" />
+    </Mapping>
+
     <!-- Sig: Ref to esv::platform::MovementSystemID -->
     <Mapping Name="esv::GameStateThreaded::GameStateWorker::DoWork" Critical="true">
       48 8b c4 // mov     rax, rsp

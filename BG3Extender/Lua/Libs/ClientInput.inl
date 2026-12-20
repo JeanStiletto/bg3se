@@ -81,18 +81,26 @@ static_assert(offsetof(InputDispatchResult, Handled) == 0x38 && offsetof(InputDi
 using InputDispatchProc = InputDispatchResult* (bg3se::input::InputManager* self, InputDispatchResult* result,
     InputDispatchRange* range, bool debug);
 
+// A local player's list of bindings of an event (InputScheme.InputBindings), one per slot, or none
+// when the event has no list for that player.
+bg3se::LegacyArray<bg3se::input::InputBinding>* PlayerEventBindings(bg3se::input::InputManager* manager,
+    int eventId, uint8_t playerIndex)
+{
+    // Walked rather than looked up: a lookup divides by the bucket count, an empty table has none.
+    auto& byEvent = manager->InputScheme.InputBindings[playerIndex];
+    for (auto it = byEvent.begin(); it != byEvent.end(); ++it) {
+        if (it.Key() == (bg3se::input::InputEventId)eventId) return &it.Value();
+    }
+    return nullptr;
+}
+
 // The raw input a local player's binding of an event has on a device (InputScheme.InputBindings):
 // the same device first, then the other of keyboard and mouse, which share one player; a binding
 // without modifiers before one with them. None when the event has no binding there.
 std::optional<InputRawType> BoundInput(bg3se::input::InputManager* manager, int eventId, uint8_t playerIndex,
     bg3se::input::InputDeviceId deviceId)
 {
-    // Walked rather than looked up: a lookup divides by the bucket count, an empty table has none.
-    auto& byEvent = manager->InputScheme.InputBindings[playerIndex];
-    bg3se::LegacyArray<bg3se::input::InputBinding>* bindings{ nullptr };
-    for (auto it = byEvent.begin(); it != byEvent.end(); ++it) {
-        if (it.Key() == (bg3se::input::InputEventId)eventId) { bindings = &it.Value(); break; }
-    }
+    auto bindings = PlayerEventBindings(manager, eventId, playerIndex);
     if (!bindings) return {};
     auto keyboardOrMouse = [](bg3se::input::InputDeviceId id) {
         return id == (bg3se::input::InputDeviceId)bg3se::input::EInputDeviceId::Key
@@ -316,6 +324,345 @@ bg3se::input::InputManager* GetInputManager()
     return *GetStaticSymbols().ls__gInputManager;
 }
 
+// The game's own calls on its binding table (ls::InputScheme, InputManager+0xF8), as its loader of
+// a binding file makes them (BinaryMappings.xml, ls::InputScheme::LoadBindings; Patch 8 HF10).
+// The parser reads a binding text as the files have it ("ctrl+key:m": alt, ctrl, shift and gui
+// joined by +, then key, mouse, c or touchbar and the raw input's name) into the six bytes of an
+// InputBinding, the raw input -1 when it does not know the text, and touches nothing past them.
+// The setter puts a binding into one slot of an event's list for a player, or after the last
+// (slot -1), takes the slot's old binding out of the table the raw input handler matches keys
+// against (RawToBinding) and puts the new one in, so the next key press already finds it. It
+// indexes that table by the new raw input unchecked: every binding is checked before it is given.
+// The clearer empties one slot and takes it out of that table too. The Controls menu's Apply and
+// Clear (0x141b70c90, 0x141b70d90) make the same calls with isDefault false, as these do.
+// Neither writes a file. Both mark the event as the player's own (InputScheme field_D8), and the
+// game writes exactly the marked events, with what their lists hold then, to inputconfig_pN.json
+// (0x14411fd90). It does so from the Controls page's save (0x141b71110), which the Options menu
+// calls as it closes when a binding was changed in the menu (0x1415dff50, the page's flag +0x40);
+// a change made here does not set that flag.
+using InputBindingParseProc = bg3se::input::InputBinding* (bg3se::input::InputBinding* out, char const* text);
+using InputBindingSetProc = void (bg3se::input::InputScheme* self, int8_t playerIndex,
+    bg3se::input::InputEventId const* eventId, int32_t slot, bg3se::input::InputBinding const* binding, bool isDefault);
+using InputBindingClearProc = bool (bg3se::input::InputScheme* self, int8_t playerIndex,
+    bg3se::input::InputEventId const* eventId, int64_t slot);
+
+// The setter and clearer read the scheme at these places (0x14411e850: RawToBinding +0x40 by raw
+// input * 0x18, entries of 0x10; the player's list map +0x48 + player * 0x10); the Controls menu
+// keeps the key it waits for in CurrentRemap (+0x3A8 of the manager, -1 when it waits for none).
+static_assert(offsetof(bg3se::input::InputManager, InputScheme) == 0xF8);
+static_assert(offsetof(bg3se::input::InputScheme, RawToBinding) == 0x40);
+static_assert(offsetof(bg3se::input::InputScheme, InputBindings) == 0x48);
+static_assert(sizeof(bg3se::input::RawBindingDataMapping) == 0x18);
+static_assert(sizeof(bg3se::input::InputBindingDesc) == 0x10 && offsetof(bg3se::input::InputBindingDesc, Binding) == 4);
+static_assert(offsetof(bg3se::input::InputManager, CurrentRemap) == 0x3A0);
+static_assert(offsetof(bg3se::input::PendingInputRemap, Binding) == 8);
+
+// Slots an event's list may reach through AddBinding. The game's own lists have up to three
+// (CameraForward: W, Up and the left stick); a caller that adds without removing stops here.
+constexpr uint32_t MaxBindingSlots = 16;
+// The longest binding text read; the game's own are under 32 ("ctrl+shift+key:rightbracket").
+constexpr size_t MaxBindingText = 63;
+
+bg3se::input::InputEventDesc* FindInputEvent(bg3se::input::InputManager* manager, std::string_view name)
+{
+    for (auto it = manager->InputDefinitions.begin(); it != manager->InputDefinitions.end(); ++it) {
+        auto const& eventName = it.Value().EventName;
+        if (std::string_view(eventName.data(), eventName.size()) == name) return &it.Value();
+    }
+    return nullptr;
+}
+
+std::string_view InputEventName(bg3se::input::InputManager* manager, int eventId)
+{
+    for (auto it = manager->InputDefinitions.begin(); it != manager->InputDefinitions.end(); ++it) {
+        if (it.Value().EventID == eventId) {
+            return std::string_view(it.Value().EventName.data(), it.Value().EventName.size());
+        }
+    }
+    return {};
+}
+
+bool IsControllerDevice(bg3se::input::InputDeviceId id)
+{
+    return (int16_t)id >= (int16_t)bg3se::input::EInputDeviceId::Controller1
+        && (int16_t)id <= (int16_t)bg3se::input::EInputDeviceId::Controller8;
+}
+
+bool IsEmptyBinding(bg3se::input::InputBinding const& binding)
+{
+    return binding.InputId == (InputRawType)0xffff && binding.DeviceId == (bg3se::input::InputDeviceId)0xffff;
+}
+
+// One binding as the binding files write it ("ctrl+key:m"); empty for a free slot. A controller
+// binding is "c:", as the files have it, whichever pad it was given to.
+STDString BindingText(bg3se::input::InputBinding const& binding)
+{
+    if (IsEmptyBinding(binding)) return {};
+    STDString text;
+    auto mods = (uint8_t)binding.Modifiers;
+    if (mods & (uint8_t)InputModifier::Alt) text += "alt+";
+    if (mods & (uint8_t)InputModifier::Ctrl) text += "ctrl+";
+    if (mods & (uint8_t)InputModifier::Shift) text += "shift+";
+    if (mods & (uint8_t)InputModifier::Gui) text += "gui+";
+    auto device = (int16_t)binding.DeviceId;
+    char number[16];
+    if (device == (int16_t)bg3se::input::EInputDeviceId::Key) text += "key:";
+    else if (device == (int16_t)bg3se::input::EInputDeviceId::Mouse) text += "mouse:";
+    else if (device == (int16_t)bg3se::input::EInputDeviceId::Touchbar) text += "touchbar:";
+    else if (device == (int16_t)bg3se::input::EInputDeviceId::C || IsControllerDevice(binding.DeviceId)) text += "c:";
+    else { snprintf(number, sizeof(number), "device%d:", device); text += number; }
+    auto name = (unsigned)binding.InputId < bg3se::input::NumRawInputs ? EnumInfo<InputRawType>::Find(binding.InputId) : FixedString{};
+    if (name) text += name.GetString();
+    else { snprintf(number, sizeof(number), "raw%u", (unsigned)binding.InputId); text += number; }
+    return text;
+}
+
+// Whether a slot holds the binding a text was read into. The parser gives a controller binding
+// device C (-2), which the setter replaces with the player's pad (3 to 10).
+bool SameBinding(bg3se::input::InputBinding const& slot, bg3se::input::InputBinding const& wanted)
+{
+    if (slot.InputId != wanted.InputId || slot.Modifiers != wanted.Modifiers) return false;
+    if (slot.DeviceId == wanted.DeviceId) return true;
+    return wanted.DeviceId == (bg3se::input::InputDeviceId)bg3se::input::EInputDeviceId::C
+        && IsControllerDevice(slot.DeviceId);
+}
+
+// What AddBinding and RemoveBinding both need, found and checked before the game is called.
+struct BindingChange
+{
+    bg3se::input::InputManager* Manager{ nullptr };
+    bg3se::input::InputEventDesc* Event{ nullptr };
+    uint8_t PlayerIndex{ 0 };
+    bg3se::input::InputBinding Binding{};
+    InputBindingSetProc* Set{ nullptr };
+    InputBindingClearProc* Clear{ nullptr };
+};
+
+// Why a binding of an event cannot be changed now, or empty when it can (change filled in).
+STDString PrepareBindingChange(BindingChange& change, FixedString const& eventName, char const* text,
+    std::optional<int> player)
+{
+    auto manager = *GetStaticSymbols().ls__gInputManager;
+    if (!manager) return "no input manager";
+    auto parse = (InputBindingParseProc*)GetStaticSymbols().ls__InputScheme__ParseBinding;
+    change.Set = (InputBindingSetProc*)GetStaticSymbols().ls__InputScheme__SetBinding;
+    change.Clear = (InputBindingClearProc*)GetStaticSymbols().ls__InputScheme__ClearBinding;
+    if (!parse || !change.Set || !change.Clear) return "no binding calls (mapping ls::InputScheme::LoadBindings failed)";
+    if (!manager->InputScheme.RawToBinding) return "no binding table";
+    if (!IsEmptyBinding(manager->CurrentRemap.Binding)) return "the Controls menu is waiting for a key";
+    if (player.value_or(0) < 0 || player.value_or(0) >= (int)bg3se::input::NumPlayers) {
+        char reason[48];
+        snprintf(reason, sizeof(reason), "no local player %d", player.value_or(0));
+        return reason;
+    }
+    change.Manager = manager;
+    change.PlayerIndex = (uint8_t)player.value_or(0);
+    change.Event = FindInputEvent(manager, eventName.GetStringView());
+    if (!change.Event) return STDString("no event ") + eventName.GetString();
+
+    if (!text || !*text) return "no binding text";
+    auto length = strnlen(text, MaxBindingText + 1);
+    if (length > MaxBindingText) return "binding text longer than 63";
+    // Six bytes are what the parser writes; the game's own caller gives it a stack slot with room
+    // after it (0x14411fb65: rsp+0x44 of a 0x200 frame), and so is this.
+    struct { bg3se::input::InputBinding Binding; uint8_t Spare[10]; } parsed{};
+    parsed.Binding.InputId = (InputRawType)0xffff;
+    parsed.Binding.DeviceId = (bg3se::input::InputDeviceId)0xffff;
+    parse(&parsed.Binding, text);
+    auto const& binding = parsed.Binding;
+    char reason[112];
+    if (binding.InputId == (InputRawType)0xffff) {
+        snprintf(reason, sizeof(reason), "the game cannot read the binding \"%s\"", text);
+        return reason;
+    }
+    if ((unsigned)binding.InputId >= bg3se::input::NumRawInputs) {
+        snprintf(reason, sizeof(reason), "raw input %u of \"%s\" is past the last (%u)", (unsigned)binding.InputId,
+            text, bg3se::input::NumRawInputs - 1);
+        return reason;
+    }
+    auto device = (int16_t)binding.DeviceId;
+    if (device != (int16_t)bg3se::input::EInputDeviceId::Key && device != (int16_t)bg3se::input::EInputDeviceId::Mouse
+        && device != (int16_t)bg3se::input::EInputDeviceId::C && device != (int16_t)bg3se::input::EInputDeviceId::Touchbar) {
+        snprintf(reason, sizeof(reason), "device %d of \"%s\" is none the parser gives", device, text);
+        return reason;
+    }
+    if (((uint8_t)binding.Modifiers & ~0x0f) != 0) {
+        snprintf(reason, sizeof(reason), "modifiers 0x%x of \"%s\" are none the parser gives", (unsigned)binding.Modifiers, text);
+        return reason;
+    }
+    change.Binding = binding;
+    change.Binding.field_9 = 0;
+    return {};
+}
+
+// The other events the same key with the same modifiers fires, as the raw input handler finds
+// them (RawToBinding), for the detail: " also fires: Jump ToggleSneak", or empty.
+STDString SharedWith(bg3se::input::InputManager* manager, bg3se::input::InputBinding const& binding, int eventId)
+{
+    STDString shared;
+    auto const& entries = (*manager->InputScheme.RawToBinding)[(unsigned)binding.InputId].Bindings;
+    for (auto const& entry : entries) {
+        if (entry.InputIndex == eventId || entry.Binding.Modifiers != binding.Modifiers) continue;
+        if (shared.empty()) shared = " also fires:";
+        auto name = InputEventName(manager, entry.InputIndex);
+        if (name.empty()) {
+            char number[16];
+            snprintf(number, sizeof(number), " event%d", entry.InputIndex);
+            shared += number;
+        } else {
+            shared += " ";
+            shared += STDString(name);
+        }
+    }
+    return shared;
+}
+
+// The bindings a local player has for an input event, by its InputDefinitions name
+// ("ToggleSneak"), one text per slot in the game's order, as the binding files write them
+// ("ctrl+key:c", "c:dpad_down"), "" for a free slot. The keyboard and the pads share one list.
+// Returns the list, or nil and why not: "no input manager", "no local player", "no event X";
+// an event the player has no list for gives an empty one.
+UserReturn GetBindings(lua_State* L, FixedString event, std::optional<int> player)
+{
+    auto manager = *GetStaticSymbols().ls__gInputManager;
+    STDString reason;
+    bg3se::input::InputEventDesc* desc{ nullptr };
+    if (!manager) reason = "no input manager";
+    else if (player.value_or(0) < 0 || player.value_or(0) >= (int)bg3se::input::NumPlayers) reason = "no local player";
+    else if (!(desc = FindInputEvent(manager, event.GetStringView()))) reason = STDString("no event ") + event.GetString();
+    if (!reason.empty()) {
+        lua::push(L, nullptr);
+        lua::push(L, reason);
+        return 2;
+    }
+    auto bindings = PlayerEventBindings(manager, desc->EventID, (uint8_t)player.value_or(0));
+    lua_createtable(L, bindings ? (int)bindings->size() : 0, 0);
+    if (bindings) {
+        int index = 0;
+        for (auto const& binding : *bindings) {
+            lua::push(L, BindingText(binding));
+            lua_rawseti(L, -2, ++index);
+        }
+    }
+    return 1;
+}
+
+// Gives an input event of a local player one more binding, live, through the game's own setter,
+// as the Controls menu's Apply does: binding is a text as the binding files have it
+// ("key:c", "ctrl+key:m"); player 0 when left out. The binding goes into the event's first free
+// slot, or after the last. The game's file is not written (see InputBindingSetProc above).
+// Returns true and a detail: "slot=N", or "already at slot N" (nothing changed), and " also
+// fires: X Y" when the same key with the same modifiers fires other events too. Or false and
+// why not: "no input manager"; "no binding calls (...)" (the mapping failed); "no binding
+// table"; "the Controls menu is waiting for a key"; "no local player N"; "no event X"; "no
+// binding text"; "binding text longer than 63"; "the game cannot read the binding ..."; "raw
+// input N ... is past the last"; "device N ..." or "modifiers ..." the parser never gives; "X
+// has N slots already" (16); "the game did not keep it" (not in the list afterwards).
+UserReturn AddBinding(lua_State* L, FixedString event, char const* binding, std::optional<int> player)
+{
+    if (!bg3se::graph::InClientUpdate) {
+        luaL_error(L, "Ext.Input.AddBinding requires the client update callback");
+    }
+    BindingChange change;
+    auto refusal = PrepareBindingChange(change, event, binding, player);
+    char detail[256];
+    int32_t freeSlot = -1;
+    if (refusal.empty()) {
+        auto bindings = PlayerEventBindings(change.Manager, change.Event->EventID, change.PlayerIndex);
+        if (bindings) {
+            for (uint32_t slot = 0; slot < bindings->size(); ++slot) {
+                if (SameBinding((*bindings)[slot], change.Binding)) {
+                    snprintf(detail, sizeof(detail), "already at slot %u%s", slot,
+                        SharedWith(change.Manager, change.Binding, change.Event->EventID).c_str());
+                    lua::push(L, true);
+                    lua::push(L, detail);
+                    return 2;
+                }
+                if (freeSlot < 0 && IsEmptyBinding((*bindings)[slot])) freeSlot = (int32_t)slot;
+            }
+            if (freeSlot < 0 && bindings->size() >= MaxBindingSlots) {
+                snprintf(detail, sizeof(detail), "%s has %u slots already", event.GetString(), bindings->size());
+                refusal = detail;
+            }
+        }
+    }
+    if (!refusal.empty()) {
+        lua::push(L, false);
+        lua::push(L, refusal);
+        return 2;
+    }
+
+    bg3se::input::InputEventId eventId = (bg3se::input::InputEventId)change.Event->EventID;
+    change.Set(&change.Manager->InputScheme, (int8_t)change.PlayerIndex, &eventId, freeSlot, &change.Binding, false);
+
+    auto bindings = PlayerEventBindings(change.Manager, change.Event->EventID, change.PlayerIndex);
+    if (bindings) {
+        for (uint32_t slot = 0; slot < bindings->size(); ++slot) {
+            if (SameBinding((*bindings)[slot], change.Binding)) {
+                snprintf(detail, sizeof(detail), "slot=%u%s", slot,
+                    SharedWith(change.Manager, change.Binding, change.Event->EventID).c_str());
+                lua::push(L, true);
+                lua::push(L, detail);
+                return 2;
+            }
+        }
+    }
+    lua::push(L, false);
+    lua::push(L, "the game did not keep it");
+    return 2;
+}
+
+// Takes a binding from an input event of a local player, live, through the game's own clearer,
+// as the Controls menu's Clear does: the slot holding that binding text ("key:c") is emptied
+// (the last slot is dropped). The game's file is not written. Returns true and "slot=N", or
+// false and why not: every reason of AddBinding before the game is called, "not bound" (no slot
+// holds it), "the game refused slot N" or "slot N still holds it".
+UserReturn RemoveBinding(lua_State* L, FixedString event, char const* binding, std::optional<int> player)
+{
+    if (!bg3se::graph::InClientUpdate) {
+        luaL_error(L, "Ext.Input.RemoveBinding requires the client update callback");
+    }
+    BindingChange change;
+    auto refusal = PrepareBindingChange(change, event, binding, player);
+    if (!refusal.empty()) {
+        lua::push(L, false);
+        lua::push(L, refusal);
+        return 2;
+    }
+    auto bindings = PlayerEventBindings(change.Manager, change.Event->EventID, change.PlayerIndex);
+    int64_t found = -1;
+    if (bindings) {
+        for (uint32_t slot = 0; slot < bindings->size(); ++slot) {
+            if (SameBinding((*bindings)[slot], change.Binding)) { found = slot; break; }
+        }
+    }
+    if (found < 0) {
+        lua::push(L, false);
+        lua::push(L, "not bound");
+        return 2;
+    }
+
+    bg3se::input::InputEventId eventId = (bg3se::input::InputEventId)change.Event->EventID;
+    char detail[48];
+    if (!change.Clear(&change.Manager->InputScheme, (int8_t)change.PlayerIndex, &eventId, found)) {
+        snprintf(detail, sizeof(detail), "the game refused slot %lld", (long long)found);
+        lua::push(L, false);
+        lua::push(L, detail);
+        return 2;
+    }
+    bindings = PlayerEventBindings(change.Manager, change.Event->EventID, change.PlayerIndex);
+    if (bindings && (uint64_t)found < bindings->size() && SameBinding((*bindings)[(uint32_t)found], change.Binding)) {
+        snprintf(detail, sizeof(detail), "slot %lld still holds it", (long long)found);
+        lua::push(L, false);
+        lua::push(L, detail);
+        return 2;
+    }
+    snprintf(detail, sizeof(detail), "slot=%lld", (long long)found);
+    lua::push(L, true);
+    lua::push(L, detail);
+    return 2;
+}
+
 
 void RegisterInputLib()
 {
@@ -328,6 +675,9 @@ void RegisterInputLib()
     MODULE_FUNCTION(FireInputEvent)
     MODULE_FUNCTION(RestCursor)
     MODULE_FUNCTION(GetInputManager)
+    MODULE_FUNCTION(GetBindings)
+    MODULE_FUNCTION(AddBinding)
+    MODULE_FUNCTION(RemoveBinding)
     END_MODULE()
 }
 

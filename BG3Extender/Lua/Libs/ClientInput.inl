@@ -344,8 +344,13 @@ bg3se::input::InputManager* GetInputManager()
 // what this added beside it. So a change made here leaves the marks as they were, and the save
 // is wrapped (OnSaveBindings): what this added is taken out while the game writes the file.
 using InputBindingParseProc = bg3se::input::InputBinding* (bg3se::input::InputBinding* out, char const* text);
+// The setter keeps a slot it found in the stack slot after its six arguments (0x14411e982 writes
+// -1 to rsp+0xb0, 0x14411ea85 a word): the game's callers leave room there, and a caller that
+// passes six crashed when that slot held its own return address (the off switch, 2026-12-21:
+// AddBinding wrote through a pointer with its low half -1). The seventh, scratch, keeps it ours.
 using InputBindingSetProc = void (bg3se::input::InputScheme* self, int8_t playerIndex,
-    bg3se::input::InputEventId const* eventId, int32_t slot, bg3se::input::InputBinding const* binding, bool isDefault);
+    bg3se::input::InputEventId const* eventId, int32_t slot, bg3se::input::InputBinding const* binding, bool isDefault,
+    uint64_t scratch);
 using InputBindingClearProc = bool (bg3se::input::InputScheme* self, int8_t playerIndex,
     bg3se::input::InputEventId const* eventId, int64_t slot);
 
@@ -433,7 +438,7 @@ void SetBindingUnmarked(InputBindingSetProc* set, bg3se::input::InputScheme& sch
     auto& marks = PlayerMarks(scheme, playerIndex);
     auto before = ReadMark(marks, (uint32_t)eventId);
     auto id = (bg3se::input::InputEventId)eventId;
-    set(&scheme, (int8_t)playerIndex, &id, slot, &binding, false);
+    set(&scheme, (int8_t)playerIndex, &id, slot, &binding, false, 0);
     RestoreMark(marks, (uint32_t)eventId, before);
 }
 

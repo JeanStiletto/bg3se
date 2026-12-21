@@ -335,11 +335,14 @@ bg3se::input::InputManager* GetInputManager()
 // indexes that table by the new raw input unchecked: every binding is checked before it is given.
 // The clearer empties one slot and takes it out of that table too. The Controls menu's Apply and
 // Clear (0x141b70c90, 0x141b70d90) make the same calls with isDefault false, as these do.
-// Neither writes a file. Both mark the event as the player's own (InputScheme field_D8), and the
-// game writes exactly the marked events, with what their lists hold then, to inputconfig_pN.json
-// (0x14411fd90). It does so from the Controls page's save (0x141b71110), which the Options menu
-// calls as it closes when a binding was changed in the menu (0x1415dff50, the page's flag +0x40);
-// a change made here does not set that flag.
+// Neither writes a file. Both mark the event as the player's own (InputScheme field_D8, through
+// 0x144121e00), and the game writes exactly the marked events, with what their lists hold then,
+// to inputconfig_pN.json (0x14411fd90, its only writer). It does so from the Controls page's save
+// (0x141b71110), which the Options menu calls as it closes when a binding was changed in the menu
+// (0x1415dff50, the page's flag +0x40), for all four players. A change made here does not set
+// that flag, but a later change of the player's in the menu does, and the save would then write
+// what this added beside it. So a change made here leaves the marks as they were, and the save
+// is wrapped (OnSaveBindings): what this added is taken out while the game writes the file.
 using InputBindingParseProc = bg3se::input::InputBinding* (bg3se::input::InputBinding* out, char const* text);
 using InputBindingSetProc = void (bg3se::input::InputScheme* self, int8_t playerIndex,
     bg3se::input::InputEventId const* eventId, int32_t slot, bg3se::input::InputBinding const* binding, bool isDefault);
@@ -362,6 +365,119 @@ static_assert(offsetof(bg3se::input::PendingInputRemap, Binding) == 8);
 constexpr uint32_t MaxBindingSlots = 16;
 // The longest binding text read; the game's own are under 32 ("ctrl+shift+key:rightbracket").
 constexpr size_t MaxBindingText = 63;
+
+// The events a player changed, one map per player (InputScheme field_D8): the event's id and a
+// byte the file's writer reads, in nodes of 0x10 from the game's allocator, bucket eventId %
+// HashSize (the marker 0x144121e00; 37 buckets from the constructor 0x14411e6f0; freed by the
+// game's free, 0x1441705c0, which takes the small blocks back to their pool).
+struct BindingMark
+{
+    BindingMark* Next;
+    uint32_t EventId;
+    uint8_t Value;
+};
+static_assert(offsetof(BindingMark, EventId) == 8 && offsetof(BindingMark, Value) == 0xC && sizeof(BindingMark) == 0x10);
+
+struct BindingMarks
+{
+    BindingMark** Table;
+    uint32_t HashSize;
+    uint32_t Count;
+};
+static_assert(sizeof(BindingMarks) == 0x10);
+static_assert(offsetof(bg3se::input::InputScheme, field_D8) == 0xD8
+    && sizeof(decltype(bg3se::input::InputScheme::field_D8)::value_type) == sizeof(BindingMarks));
+
+BindingMarks& PlayerMarks(bg3se::input::InputScheme& scheme, uint8_t playerIndex)
+{
+    return *reinterpret_cast<BindingMarks*>(&scheme.field_D8[playerIndex]);
+}
+
+struct BindingMarkState
+{
+    bool Present{ false };
+    uint8_t Value{ 0 };
+};
+
+BindingMarkState ReadMark(BindingMarks const& marks, uint32_t eventId)
+{
+    if (!marks.Table || !marks.HashSize) return {};
+    for (auto node = marks.Table[eventId % marks.HashSize]; node; node = node->Next) {
+        if (node->EventId == eventId) return { true, node->Value };
+    }
+    return {};
+}
+
+// Puts an event's mark back as it was before a call of the setter or clearer: its byte, or no
+// mark at all, so the event is not written for a change the player did not make.
+void RestoreMark(BindingMarks& marks, uint32_t eventId, BindingMarkState before)
+{
+    if (!marks.Table || !marks.HashSize) return;
+    auto link = &marks.Table[eventId % marks.HashSize];
+    while (*link && (*link)->EventId != eventId) link = &(*link)->Next;
+    auto node = *link;
+    if (!node) return;
+    if (before.Present) {
+        node->Value = before.Value;
+        return;
+    }
+    *link = node->Next;
+    if (marks.Count > 0) marks.Count--;
+    GameFree(node);
+}
+
+// The setter and clearer as the Controls menu calls them, leaving the player's marks unchanged.
+void SetBindingUnmarked(InputBindingSetProc* set, bg3se::input::InputScheme& scheme, uint8_t playerIndex,
+    int32_t eventId, int32_t slot, bg3se::input::InputBinding const& binding)
+{
+    auto& marks = PlayerMarks(scheme, playerIndex);
+    auto before = ReadMark(marks, (uint32_t)eventId);
+    auto id = (bg3se::input::InputEventId)eventId;
+    set(&scheme, (int8_t)playerIndex, &id, slot, &binding, false);
+    RestoreMark(marks, (uint32_t)eventId, before);
+}
+
+bool ClearBindingUnmarked(InputBindingClearProc* clear, bg3se::input::InputScheme& scheme, uint8_t playerIndex,
+    int32_t eventId, int64_t slot)
+{
+    auto& marks = PlayerMarks(scheme, playerIndex);
+    auto before = ReadMark(marks, (uint32_t)eventId);
+    auto id = (bg3se::input::InputEventId)eventId;
+    auto cleared = clear(&scheme, (int8_t)playerIndex, &id, slot);
+    RestoreMark(marks, (uint32_t)eventId, before);
+    return cleared;
+}
+
+// The bindings AddBinding gave in this run of the game. Only these can RemoveBinding take away,
+// and the file's writer never sees them. Kept as plain values: the lists move as they grow.
+struct LiveBinding
+{
+    uint8_t PlayerIndex;
+    int32_t EventId;
+    bg3se::input::InputBinding Binding;
+};
+
+std::vector<LiveBinding>& LiveBindings()
+{
+    static std::vector<LiveBinding> live;
+    return live;
+}
+
+// AddBinding and RemoveBinding run in the client update, the file's writer where the Options
+// menu closes; the list is shared between them. The update waits for it 150 ms at most.
+std::timed_mutex& LiveBindingsLock()
+{
+    static std::timed_mutex lock;
+    return lock;
+}
+
+constexpr auto LiveBindingsWait = std::chrono::milliseconds(150);
+
+bool IsLive(LiveBinding const& live, uint8_t playerIndex, int32_t eventId, bg3se::input::InputBinding const& binding)
+{
+    return live.PlayerIndex == playerIndex && live.EventId == eventId && live.Binding.InputId == binding.InputId
+        && live.Binding.DeviceId == binding.DeviceId && live.Binding.Modifiers == binding.Modifiers;
+}
 
 bg3se::input::InputEventDesc* FindInputEvent(bg3se::input::InputManager* manager, std::string_view name)
 {
@@ -550,14 +666,17 @@ UserReturn GetBindings(lua_State* L, FixedString event, std::optional<int> playe
 // Gives an input event of a local player one more binding, live, through the game's own setter,
 // as the Controls menu's Apply does: binding is a text as the binding files have it
 // ("key:c", "ctrl+key:m"); player 0 when left out. The binding goes into the event's first free
-// slot, or after the last. The game's file is not written (see InputBindingSetProc above).
-// Returns true and a detail: "slot=N", or "already at slot N" (nothing changed), and " also
-// fires: X Y" when the same key with the same modifiers fires other events too. Or false and
-// why not: "no input manager"; "no binding calls (...)" (the mapping failed); "no binding
-// table"; "the Controls menu is waiting for a key"; "no local player N"; "no event X"; "no
-// binding text"; "binding text longer than 63"; "the game cannot read the binding ..."; "raw
-// input N ... is past the last"; "device N ..." or "modifiers ..." the parser never gives; "X
-// has N slots already" (16); "the game did not keep it" (not in the list afterwards).
+// slot, or after the last. It lasts until RemoveBinding takes it or the game quits: the game's
+// file is not written, now or when the player later saves the Controls page (see
+// InputBindingSetProc above). Returns true and a detail: "slot=N"; "already at slot N, the
+// player's own" (nothing changed, and RemoveBinding will not take it); "already at slot N, added
+// here"; each with " also fires: X Y" when the same key with the same modifiers fires other events
+// too. Or false and why not: "no input manager"; "no binding calls (...)" (the mapping failed);
+// "no binding table"; "the Controls menu is waiting for a key"; "no local player N"; "no event
+// X"; "no binding text"; "binding text longer than 63"; "the game cannot read the binding ...";
+// "raw input N ... is past the last"; "device N ..." or "modifiers ..." the parser never gives;
+// "X has N slots already" (16); "the game is writing its binding file" (busy past 150 ms); "the
+// game did not keep it" (not in the list afterwards).
 UserReturn AddBinding(lua_State* L, FixedString event, char const* binding, std::optional<int> player)
 {
     if (!bg3se::graph::InClientUpdate) {
@@ -565,6 +684,8 @@ UserReturn AddBinding(lua_State* L, FixedString event, char const* binding, std:
     }
     BindingChange change;
     auto refusal = PrepareBindingChange(change, event, binding, player);
+    std::unique_lock<std::timed_mutex> lock(LiveBindingsLock(), std::defer_lock);
+    if (refusal.empty() && !lock.try_lock_for(LiveBindingsWait)) refusal = "the game is writing its binding file";
     char detail[256];
     int32_t freeSlot = -1;
     if (refusal.empty()) {
@@ -572,7 +693,12 @@ UserReturn AddBinding(lua_State* L, FixedString event, char const* binding, std:
         if (bindings) {
             for (uint32_t slot = 0; slot < bindings->size(); ++slot) {
                 if (SameBinding((*bindings)[slot], change.Binding)) {
-                    snprintf(detail, sizeof(detail), "already at slot %u%s", slot,
+                    auto& live = LiveBindings();
+                    auto added = std::any_of(live.begin(), live.end(), [&](LiveBinding const& l) {
+                        return IsLive(l, change.PlayerIndex, change.Event->EventID, change.Binding);
+                    });
+                    snprintf(detail, sizeof(detail), "already at slot %u, %s%s", slot,
+                        added ? "added here" : "the player's own",
                         SharedWith(change.Manager, change.Binding, change.Event->EventID).c_str());
                     lua::push(L, true);
                     lua::push(L, detail);
@@ -592,13 +718,14 @@ UserReturn AddBinding(lua_State* L, FixedString event, char const* binding, std:
         return 2;
     }
 
-    bg3se::input::InputEventId eventId = (bg3se::input::InputEventId)change.Event->EventID;
-    change.Set(&change.Manager->InputScheme, (int8_t)change.PlayerIndex, &eventId, freeSlot, &change.Binding, false);
+    SetBindingUnmarked(change.Set, change.Manager->InputScheme, change.PlayerIndex, change.Event->EventID,
+        freeSlot, change.Binding);
 
     auto bindings = PlayerEventBindings(change.Manager, change.Event->EventID, change.PlayerIndex);
     if (bindings) {
         for (uint32_t slot = 0; slot < bindings->size(); ++slot) {
             if (SameBinding((*bindings)[slot], change.Binding)) {
+                LiveBindings().push_back({ change.PlayerIndex, change.Event->EventID, change.Binding });
                 snprintf(detail, sizeof(detail), "slot=%u%s", slot,
                     SharedWith(change.Manager, change.Binding, change.Event->EventID).c_str());
                 lua::push(L, true);
@@ -612,11 +739,13 @@ UserReturn AddBinding(lua_State* L, FixedString event, char const* binding, std:
     return 2;
 }
 
-// Takes a binding from an input event of a local player, live, through the game's own clearer,
-// as the Controls menu's Clear does: the slot holding that binding text ("key:c") is emptied
-// (the last slot is dropped). The game's file is not written. Returns true and "slot=N", or
-// false and why not: every reason of AddBinding before the game is called, "not bound" (no slot
-// holds it), "the game refused slot N" or "slot N still holds it".
+// Takes a binding that AddBinding gave from an input event of a local player, live, through the
+// game's own clearer, as the Controls menu's Clear does: the slot holding that binding text
+// ("key:c") is emptied (the last slot is dropped). A binding the player has, from their file or
+// the Controls menu, is never taken. The game's file is not written. Returns true and "slot=N",
+// or false and why not: every reason of AddBinding before the game is called, "not bound" (no
+// slot holds it), "not added here" (the player's own), "the game refused slot N" or "slot N
+// still holds it".
 UserReturn RemoveBinding(lua_State* L, FixedString event, char const* binding, std::optional<int> player)
 {
     if (!bg3se::graph::InClientUpdate) {
@@ -624,6 +753,8 @@ UserReturn RemoveBinding(lua_State* L, FixedString event, char const* binding, s
     }
     BindingChange change;
     auto refusal = PrepareBindingChange(change, event, binding, player);
+    std::unique_lock<std::timed_mutex> lock(LiveBindingsLock(), std::defer_lock);
+    if (refusal.empty() && !lock.try_lock_for(LiveBindingsWait)) refusal = "the game is writing its binding file";
     if (!refusal.empty()) {
         lua::push(L, false);
         lua::push(L, refusal);
@@ -636,15 +767,25 @@ UserReturn RemoveBinding(lua_State* L, FixedString event, char const* binding, s
             if (SameBinding((*bindings)[slot], change.Binding)) { found = slot; break; }
         }
     }
+    auto& live = LiveBindings();
+    auto added = std::find_if(live.begin(), live.end(), [&](LiveBinding const& l) {
+        return IsLive(l, change.PlayerIndex, change.Event->EventID, change.Binding);
+    });
     if (found < 0) {
+        // Gone already: the player changed that slot in the Controls menu, so it is theirs now.
+        if (added != live.end()) live.erase(added);
         lua::push(L, false);
         lua::push(L, "not bound");
         return 2;
     }
+    if (added == live.end()) {
+        lua::push(L, false);
+        lua::push(L, "not added here");
+        return 2;
+    }
 
-    bg3se::input::InputEventId eventId = (bg3se::input::InputEventId)change.Event->EventID;
     char detail[48];
-    if (!change.Clear(&change.Manager->InputScheme, (int8_t)change.PlayerIndex, &eventId, found)) {
+    if (!ClearBindingUnmarked(change.Clear, change.Manager->InputScheme, change.PlayerIndex, change.Event->EventID, found)) {
         snprintf(detail, sizeof(detail), "the game refused slot %lld", (long long)found);
         lua::push(L, false);
         lua::push(L, detail);
@@ -657,15 +798,73 @@ UserReturn RemoveBinding(lua_State* L, FixedString event, char const* binding, s
         lua::push(L, detail);
         return 2;
     }
+    live.erase(added);
     snprintf(detail, sizeof(detail), "slot=%lld", (long long)found);
     lua::push(L, true);
     lua::push(L, detail);
     return 2;
 }
 
+// Wraps the writer of a player's binding file (ls::InputScheme::SaveBindings): every binding
+// AddBinding gave that player is taken out of its slot while the game writes, without a mark, and
+// put back into the same slot after, so the file holds only what the player and the game's
+// defaults put there. A binding no longer in its list was replaced by the player in the
+// Controls menu, and is theirs from then on. The marks the player's own changes made stay.
+bool OnSaveBindings(bg3se::input::InputScheme__SaveBindingsProc* next, bg3se::input::InputScheme* self,
+    void const* path, int8_t playerIndex)
+{
+    std::unique_lock<std::timed_mutex> lock(LiveBindingsLock());
+    auto& live = LiveBindings();
+    auto manager = *GetStaticSymbols().ls__gInputManager;
+    auto set = (InputBindingSetProc*)GetStaticSymbols().ls__InputScheme__SetBinding;
+    auto clear = (InputBindingClearProc*)GetStaticSymbols().ls__InputScheme__ClearBinding;
+    if (live.empty() || !manager || &manager->InputScheme != self || !set || !clear
+        || playerIndex < 0 || playerIndex >= (int)bg3se::input::NumPlayers) {
+        return next(self, path, playerIndex);
+    }
+
+    struct TakenOut { LiveBinding Live; int32_t Slot; };
+    std::vector<TakenOut> takenOut;
+    for (auto it = live.begin(); it != live.end();) {
+        if (it->PlayerIndex != (uint8_t)playerIndex) { ++it; continue; }
+        auto bindings = PlayerEventBindings(manager, it->EventId, it->PlayerIndex);
+        int32_t slot = -1;
+        if (bindings) {
+            for (uint32_t i = 0; i < bindings->size(); ++i) {
+                if (SameBinding((*bindings)[i], it->Binding)) { slot = (int32_t)i; break; }
+            }
+        }
+        if (slot < 0) {
+            it = live.erase(it);
+            continue;
+        }
+        if (ClearBindingUnmarked(clear, *self, it->PlayerIndex, it->EventId, slot)) {
+            takenOut.push_back({ *it, slot });
+        } else {
+            WARN("[input] The binding file of player %d may keep a binding of event %d the mod gave: the game refused to clear slot %d",
+                (int)playerIndex, it->EventId, slot);
+        }
+        ++it;
+    }
+
+    auto saved = next(self, path, playerIndex);
+
+    for (auto const& taken : takenOut) {
+        SetBindingUnmarked(set, *self, taken.Live.PlayerIndex, taken.Live.EventId, taken.Slot, taken.Live.Binding);
+    }
+    return saved;
+}
 
 void RegisterInputLib()
 {
+    // Called once, before the engine hooks go in (ScriptExtender::PostStartup); a game without the
+    // writer's mapping keeps no hook, and AddBinding then still writes no mark.
+    static bool savingWrapped = false;
+    if (!savingWrapped) {
+        savingWrapped = true;
+        gExtender->GetEngineHooks().ls__InputScheme__SaveBindings.SetWrapper(&OnSaveBindings);
+    }
+
     DECLARE_MODULE(Input, Client)
     BEGIN_MODULE()
     MODULE_FUNCTION(InjectKeyPress)

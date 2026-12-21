@@ -64,6 +64,7 @@ struct StaticSymbols : Noncopyable<StaticSymbols>
     void* ls__InputScheme__ParseBinding{ nullptr };
     void* ls__InputScheme__SetBinding{ nullptr };
     void* ls__InputScheme__ClearBinding{ nullptr };
+    void* ls__InputScheme__SaveBindings{ nullptr };
 
     ecs::EntityWorld__UpdateProc* ecs__EntityWorld__Update{ nullptr };
     ecs::EntityWorld__FlushECBsProc* ecs__EntityWorld__FlushECBs{ nullptr };

@@ -343,6 +343,21 @@
       <Target Type="Indirect" Offset="@clear" Symbol="ls__InputScheme__ClearBinding" />
     </Mapping>
 
+    <!-- The writer of a player's binding file (Patch 8, bg3_dx11.exe 0x14411fd90): the events the
+         player changed (InputScheme field_D8), each with what its list holds then. Its only caller is
+         the Controls page's save (0x141b71110), which the Options menu calls as it closes when a
+         binding was changed in the menu, once for each of the four players; this is the first. -->
+    <Mapping Name="ls::InputScheme::SaveBindings" AllowFail="true">
+      e8 ?? ?? ?? ?? // call    (the binding file's path)
+      90 // nop
+      49 81 c7 f8 00 00 00 // add     r15, 0F8h; InputManager.InputScheme
+      45 33 c0 // xor     r8d, r8d; player 0
+      48 8b d0 // mov     rdx, rax; the path
+      49 8b cf // mov     rcx, r15
+      @save e8 ?? ?? ?? ?? // call    ls__InputScheme__SaveBindings
+      <Target Type="Indirect" Offset="@save" Symbol="ls__InputScheme__SaveBindings" />
+    </Mapping>
+
     <!-- Sig: Ref to esv::platform::MovementSystemID -->
     <Mapping Name="esv::GameStateThreaded::GameStateWorker::DoWork" Critical="true">
       48 8b c4 // mov     rax, rsp

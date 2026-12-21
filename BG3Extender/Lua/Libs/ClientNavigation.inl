@@ -848,6 +848,57 @@ UserReturn SightAt(lua_State* L,EntityHandle observer,glm::vec3 position,std::op
     lua::setfield(L,"DarkvisionRange",sight->DarkvisionRange);
     return 1;
 }
+
+// Ext.Navigation.IllegalInteraction(item): whether taking the item, and using it (opening a
+// container, pulling a lever), is a crime, by the game's own client checks: Take from
+// ecl::IsItemLegal, the negation the world tooltip shows as IsStealing and the search list as
+// HasIllegalInteraction; Use from ecl::IsItemUseLegal, which the context menu asks when taking is
+// not legal. Neither depends on who acts: an item counts as someone's only with both
+// OwnedAsLoot and OwneeCurrent, an owner outside the party and its recruits, and a template
+// without IgnoreGenerics; using it is also legal for IsPublicDomain and for sitting, lying,
+// standing, ladders and restraints. The client item (ecl::Item, a proxy the extender does not
+// map) is found by its component name and checked against the entity before either call.
+// PickUp is the item's own template's CanBePickedUp (the template both checks read): taking is
+// only an action on what can be picked up, so a bed or a chest that is illegal "to take" is
+// really one to use or to leave alone. Read-only. Or nil and the reason: "missing symbol <name>", "no world", "not a live entity",
+// "client item component unknown", "client item is not a proxy (<inline size>)", "not an item",
+// "client item names another entity", "item has no template".
+// The template fields the game's checks read, at the offsets they read them (+0x56E, +0x570).
+static_assert(offsetof(bg3se::ItemTemplate,IsPublicDomain)==0x56E,"ItemTemplate.IsPublicDomain moved");
+static_assert(offsetof(bg3se::ItemTemplate,IgnoreGenerics)==0x570,"ItemTemplate.IgnoreGenerics moved");
+UserReturn IllegalInteraction(lua_State* L,EntityHandle item) {
+    graph::RequireUpdate(L);
+    auto fail=[L](STDString const& reason) { lua::push(L,nullptr); lua::push(L,reason); return 2; };
+    auto const& sym=GetStaticSymbols();
+    if(auto missing=MissingSymbol({
+        {sym.ecl__IsItemLegal,"ecl::IsItemLegal"},{sym.ecl__IsItemUseLegal,"ecl::IsItemUseLegal"}}))
+        return fail(STDString("missing symbol ")+missing);
+    auto helpers=&State::FromLua(L)->GetEntitySystemHelpers();
+    auto world=helpers->GetEntityWorld();
+    if(!world) return fail("no world");
+    if(!world->IsValid(item)) return fail("not a live entity");
+    auto index=helpers->GetComponentIndex(STDString("ecl::Item"));
+    if(!index) return fail("client item component unknown");
+    // The game's own size record decides how the component is stored: a proxy keeps a pointer
+    // inline and the object outside, as ecl::Character does; anything else is not read.
+    auto entry=world->ComponentRegistry_.Get(*index);
+    if(!entry || entry->InlineSize!=sizeof(void*) || entry->TotalSize<=entry->InlineSize)
+        return fail(STDString("client item is not a proxy (")+std::to_string(entry?entry->InlineSize:0).c_str()+")");
+    auto object=static_cast<uint8_t*>(world->GetAndDereferenceRawComponent(item,*index,sizeof(void*)));
+    if(!object) return fail("not an item");
+    // Both checks read the item's entity at +0x10 and its template at +0x40.
+    if(reinterpret_cast<EntityHandle const*>(object+0x10)->Handle!=item.Handle) return fail("client item names another entity");
+    auto itemTemplate=*reinterpret_cast<bg3se::ItemTemplate* const*>(object+0x40);
+    if(!itemTemplate) return fail("item has no template");
+    using LegalProc=bool (void* item);
+    bool takeLegal=((LegalProc*)sym.ecl__IsItemLegal)(object);
+    bool useLegal=((LegalProc*)sym.ecl__IsItemUseLegal)(object);
+    lua_createtable(L,0,3);
+    lua::setfield(L,"Take",!takeLegal);
+    lua::setfield(L,"Use",!useLegal);
+    lua::setfield(L,"PickUp",itemTemplate->CanBePickedUp.Value);
+    return 1;
+}
 // Prepare a world target through vanilla task priority functions, then use the
 // controller's native task installation routine. Its next normal update calls
 // Enter/Update on the selected task. No OS pointer, synthetic click or placement.
@@ -999,6 +1050,7 @@ void RegisterNavigationLib() {
     MODULE_FUNCTION(ValidateFrom)
     MODULE_FUNCTION(ProjectilePathFrom)
     MODULE_FUNCTION(SightAt)
+    MODULE_FUNCTION(IllegalInteraction)
     END_MODULE()
 }
 END_NS()

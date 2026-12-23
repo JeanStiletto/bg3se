@@ -799,6 +799,21 @@ struct [[bg3::component]] LightingTrigger : public bg3se::LightingTrigger
 
 END_NS()
 
+BEGIN_NS(ecl::trigger)
+
+// On characters and items; one byte. Set while the entity stands in a room the party has not
+// uncovered: any trigger it is inside of (ls::trigger::IsInsideOfComponent) whose
+// eoc::room_portal::RoomStateComponent state is 0. The game leaves such characters off the
+// minimap and fades them in the world (ecl::RoomTriggerCharacterFade*).
+struct SightHelperComponent : public BaseComponent
+{
+    DEFINE_COMPONENT(SightHelper, "ecl::trigger::SightHelperComponent")
+
+    bool InShroudedRoom;
+};
+
+END_NS()
+
 BEGIN_NS(floor)
 
 struct InfoComponent : public BaseComponent

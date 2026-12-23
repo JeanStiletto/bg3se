@@ -944,6 +944,7 @@ BEGIN_ENUM(ExtComponentType, uint32_t)
     E(TriggerIsInsideOf)
     E(TriggerUpdatedContainer)
     E(TriggerUpdatedPhysics)
+    E(SightHelper)
 
     // Server Trigger
     E(ServerStatsAreaTrigger)

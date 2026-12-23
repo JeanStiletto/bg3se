@@ -593,6 +593,27 @@ struct PlatformSystem : public BaseSystem
 
 END_SE()
 
+BEGIN_NS(eoc::trade)
+
+// A trader's mark on the map is an entity of its own (esv::trade::TraderMapMarkersSystem,
+// 0x14351fc80), replicated to the clients. The server copies the trader's own GUID onto it and
+// keeps its place at the trader's; the map draws its icon from these, so its icon names no character.
+struct ShownTraderMapMarkerGuidComponent : public BaseComponent
+{
+    DEFINE_COMPONENT(ShownTraderMapMarkerGuid, "eoc::trade::ShownTraderMapMarkerGuidComponent")
+
+    Guid Trader;
+};
+
+struct ShownTraderMapMarkerTranslateComponent : public BaseComponent
+{
+    DEFINE_COMPONENT(ShownTraderMapMarkerTranslate, "eoc::trade::ShownTraderMapMarkerTranslateComponent")
+
+    glm::vec3 Translate;
+};
+
+END_NS()
+
 BEGIN_NS(eoc::background)
 
 struct GoalRecord

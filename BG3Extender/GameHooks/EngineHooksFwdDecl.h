@@ -132,6 +132,16 @@ using DeferredPredicatesManager__UpdateFromUIProc = void(DeferredPredicatesManag
 
 END_NS()
 
+BEGIN_NS(input)
+
+struct InputScheme;
+
+// Writes the events a player changed, with their bindings, to that player's binding file
+// (inputconfig_pN.json); the Controls page calls it for each player as Options closes
+using InputScheme__SaveBindingsProc = bool (InputScheme* self, void const* path, int8_t playerIndex);
+
+END_NS()
+
 BEGIN_NS(resource)
 
 struct DialogResource;

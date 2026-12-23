@@ -681,6 +681,7 @@ UserReturn GetBindings(lua_State* L, FixedString event, std::optional<int> playe
 // X"; "no binding text"; "binding text longer than 63"; "the game cannot read the binding ...";
 // "raw input N ... is past the last"; "device N ..." or "modifiers ..." the parser never gives;
 // "X has N slots already" (16); "the game is writing its binding file" (busy past 150 ms); "the
+// binding file's writer is not mapped" (nothing would keep this out of the player's file); "the
 // game did not keep it" (not in the list afterwards).
 UserReturn AddBinding(lua_State* L, FixedString event, char const* binding, std::optional<int> player)
 {
@@ -689,6 +690,7 @@ UserReturn AddBinding(lua_State* L, FixedString event, char const* binding, std:
     }
     BindingChange change;
     auto refusal = PrepareBindingChange(change, event, binding, player);
+    if (refusal.empty() && !GetStaticSymbols().ls__InputScheme__SaveBindings) refusal = "the binding file's writer is not mapped";
     std::unique_lock<std::timed_mutex> lock(LiveBindingsLock(), std::defer_lock);
     if (refusal.empty() && !lock.try_lock_for(LiveBindingsWait)) refusal = "the game is writing its binding file";
     char detail[256];
@@ -863,7 +865,7 @@ bool OnSaveBindings(bg3se::input::InputScheme__SaveBindingsProc* next, bg3se::in
 void RegisterInputLib()
 {
     // Called once, before the engine hooks go in (ScriptExtender::PostStartup); a game without the
-    // writer's mapping keeps no hook, and AddBinding then still writes no mark.
+    // writer's mapping keeps no hook, and AddBinding then refuses.
     static bool savingWrapped = false;
     if (!savingWrapped) {
         savingWrapped = true;

@@ -663,6 +663,20 @@ bool SelectTab(lua_State* L, Noesis::BaseComponent* owner, Noesis::FrameworkElem
 
 // text: the graph also takes the keys that type a letter in the player's layout; PollInput then
 // gives each as its fifth value.
+// A view model's CustomEvent with the event's name, as an authored button with that
+// CommandParameter runs it. Execute from Lua cannot: it takes an object, and a string is none
+// (the pad's party line, "ShowInterrupts" for the portrait reached, refused 2026-12-23).
+bool RunCustomEvent(lua_State* L, Noesis::BaseComponent* owner, STDString event)
+{
+    RequireUI(L);
+    Noesis::Ptr<Noesis::BaseComponent> keepOwner(owner);
+    Noesis::Ptr<Noesis::ICommand const> command(Command(ReadObject(owner, FixedString("CustomEvent"))));
+    auto parameter = Noesis::Boxing::Box(event.c_str());
+    if (!command || !command->CanExecute(parameter.GetPtr())) return false;
+    command->Execute(parameter.GetPtr());
+    return true;
+}
+
 bool SetInputContext(lua_State* L, STDString context, Array<SDLScanCode> keys,
     std::optional<Array<SDLScanCode>> ctrlKeys, std::optional<bool> text)
 {
@@ -753,6 +767,7 @@ void RegisterGraphLib()
     MODULE_FUNCTION(ScrollItemIntoView)
     MODULE_FUNCTION(FocusControl)
     MODULE_FUNCTION(SelectTab)
+    MODULE_FUNCTION(RunCustomEvent)
     MODULE_FUNCTION(IsAvailable)
     MODULE_FUNCTION(SetInputContext)
     MODULE_FUNCTION(ResetInput)

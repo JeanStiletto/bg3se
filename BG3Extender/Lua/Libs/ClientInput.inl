@@ -3,6 +3,7 @@
 #include <GameDefinitions/Resources.h>
 #include <GameDefinitions/UI.h>
 #include <Extender/Client/GraphInput.h>
+#include <Extender/Client/BindingSave.h>
 
 /// <lua_module>Input</lua_module>
 BEGIN_NS(ecl::lua::input)
@@ -812,11 +813,34 @@ UserReturn RemoveBinding(lua_State* L, FixedString event, char const* binding, s
     return 2;
 }
 
+// One player's binding lists, as SaveWithoutLiveBindings (BindingSave.h) asks for them.
+struct PlayerBindingSlots
+{
+    bg3se::input::InputManager* Manager;
+    InputBindingSetProc* SetProc;
+    InputBindingClearProc* ClearProc;
+    uint8_t PlayerIndex;
+
+    auto List(LiveBinding const& live) const { return PlayerEventBindings(Manager, live.EventId, live.PlayerIndex); }
+    bool Mine(LiveBinding const& live) const { return live.PlayerIndex == PlayerIndex; }
+    int32_t Count(LiveBinding const& live) const { auto list = List(live); return list ? (int32_t)list->size() : 0; }
+    bool Holds(LiveBinding const& live, int32_t slot) const { return SameBinding((*List(live))[(uint32_t)slot], live.Binding); }
+    bool IsFree(LiveBinding const& live, int32_t slot) const { return IsEmptyBinding((*List(live))[(uint32_t)slot]); }
+    void Clear(LiveBinding const& live, int32_t slot) const
+    {
+        ClearBindingUnmarked(ClearProc, Manager->InputScheme, live.PlayerIndex, live.EventId, slot);
+    }
+    void Set(LiveBinding const& live, int32_t slot) const
+    {
+        SetBindingUnmarked(SetProc, Manager->InputScheme, live.PlayerIndex, live.EventId, slot, live.Binding);
+    }
+};
+
 // Wraps the writer of a player's binding file (ls::InputScheme::SaveBindings): every binding
 // AddBinding gave that player is taken out of its slot while the game writes, without a mark, and
-// put back into the same slot after, so the file holds only what the player and the game's
-// defaults put there. A binding no longer in its list was replaced by the player in the
-// Controls menu, and is theirs from then on. The marks the player's own changes made stay.
+// put back after, so the file holds only what the player and the game's defaults put there. If
+// one cannot be taken out, the file is not written and the answer is false. The game's only
+// caller drops the answer (0x141b71199), so the log line is the one report of it.
 bool OnSaveBindings(bg3se::input::InputScheme__SaveBindingsProc* next, bg3se::input::InputScheme* self,
     void const* path, int8_t playerIndex)
 {
@@ -830,36 +854,18 @@ bool OnSaveBindings(bg3se::input::InputScheme__SaveBindingsProc* next, bg3se::in
         return next(self, path, playerIndex);
     }
 
-    struct TakenOut { LiveBinding Live; int32_t Slot; };
-    std::vector<TakenOut> takenOut;
-    for (auto it = live.begin(); it != live.end();) {
-        if (it->PlayerIndex != (uint8_t)playerIndex) { ++it; continue; }
-        auto bindings = PlayerEventBindings(manager, it->EventId, it->PlayerIndex);
-        int32_t slot = -1;
-        if (bindings) {
-            for (uint32_t i = 0; i < bindings->size(); ++i) {
-                if (SameBinding((*bindings)[i], it->Binding)) { slot = (int32_t)i; break; }
-            }
-        }
-        if (slot < 0) {
-            it = live.erase(it);
-            continue;
-        }
-        if (ClearBindingUnmarked(clear, *self, it->PlayerIndex, it->EventId, slot)) {
-            takenOut.push_back({ *it, slot });
-        } else {
-            WARN("[input] The binding file of player %d may keep a binding of event %d the mod gave: the game refused to clear slot %d",
-                (int)playerIndex, it->EventId, slot);
-        }
-        ++it;
+    PlayerBindingSlots slots{ manager, set, clear, (uint8_t)playerIndex };
+    auto result = bg3se::input::SaveWithoutLiveBindings(live, slots, (int32_t)MaxBindingSlots,
+        [&]() { return next(self, path, playerIndex); });
+    for (auto const& stuck : result.Stuck) {
+        ERR("[input] The binding file of player %d was not written: %s of event %d, which the mod gave, could not be taken out. The player's changes hold until the game quits",
+            (int)playerIndex, BindingText(stuck.Binding).c_str(), stuck.EventId);
     }
-
-    auto saved = next(self, path, playerIndex);
-
-    for (auto const& taken : takenOut) {
-        SetBindingUnmarked(set, *self, taken.Live.PlayerIndex, taken.Live.EventId, taken.Slot, taken.Live.Binding);
+    for (auto const& lost : result.Lost) {
+        ERR("[input] %s of event %d, which the mod gave player %d, could not be put back after the binding file's save; AddBinding can give it again",
+            BindingText(lost.Binding).c_str(), lost.EventId, (int)playerIndex);
     }
-    return saved;
+    return result.Written && result.Saved;
 }
 
 void RegisterInputLib()

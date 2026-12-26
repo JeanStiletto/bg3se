@@ -83,18 +83,33 @@ UserReturn SampleTile(lua_State* L,glm::vec3 position) {
     lua::setfield(L,"MaxHeight",subgrid->Translate.y+tile->GetLocalMaxHeight());
     return 1;
 }
-// Committed, readable memory of at least size bytes. The shroud chain below uses
-// offsets reversed from the executable, so every link is checked before reading.
-static bool Readable(void const* p,size_t size) {
-    if(!p) return false;
-    MEMORY_BASIC_INFORMATION info{};
-    if(!VirtualQuery(p,&info,sizeof(info)) || info.State!=MEM_COMMIT) return false;
-    if(info.Protect&(PAGE_NOACCESS|PAGE_GUARD)) return false;
-    auto end=(uint8_t const*)info.BaseAddress+info.RegionSize;
-    return (uint8_t const*)p+size<=end;
+// A copy that fails cleanly when the memory is not there. The shroud chain below uses offsets
+// reversed from the executable, so every link is copied out this way before it is used. It asks
+// nothing of Windows: VirtualQuery looks through every page of the region the address lies in,
+// and in the game's heap, of several gigabytes, the seven questions of one shroud read held the
+// client update for 64 ms on average (51 reads on 2026-12-26, WLD_Main_A).
+static bool TryCopy(void const* from,void* to,size_t size) {
+    if(!from) return false;
+    __try { memcpy(to,from,size); return true; }
+    __except(EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+template<class T> static bool TryAt(void const* base,size_t offset,T& out) {
+    return base && TryCopy((uint8_t const*)base+offset,&out,sizeof(T));
 }
 template<class T> static T ReadAt(void const* base,size_t offset) {
     T value{}; memcpy(&value,(uint8_t const*)base+offset,sizeof(T)); return value;
+}
+using ShroudMap=HashMap<int32_t,uint8_t*>;
+// The grid under a key, nullptr without one; false when the map cannot be read.
+static bool FindShroudGrid(ShroudMap* map,int32_t key,uint8_t*& grid) {
+    __try { auto entry=map->try_get(key); grid=entry?*entry:nullptr; return true; }
+    __except(EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+// The first byte of every cell, stride bytes apart.
+static bool TryCopyCells(uint8_t const* cells,char* to,size_t count,size_t stride) {
+    if(stride==1) return TryCopy(cells,to,count);
+    __try { for(size_t i=0;i<count;i++) to[i]=(char)cells[i*stride]; return true; }
+    __except(EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 // The client's explored-area grid (fog of war, "shroud"), as the minimap shows it.
 // Reversed on bg3_dx11 v4.76.31.656 from the NETMSG_SHROUD_UPDATE handler:
@@ -108,25 +123,21 @@ UserReturn GetShroud(lua_State* L) {
     auto manager=GetStaticSymbols().GetClientLevelManager();
     auto level=manager?manager->CurrentLevel:nullptr;
     auto fail=[L](char const* reason) { lua::push(L,nullptr); lua::push(L,STDString(reason)); return 2; };
-    if(!level || !Readable(level,0xC0)) return fail("no client level");
-    auto owner=ReadAt<uint8_t*>(level,0xB8);
-    if(!Readable(owner,0x50)) return fail("no shroud owner");
-    auto data=ReadAt<uint8_t*>(owner,0x48);
-    if(!Readable(data,0x18)) return fail("no shroud data");
-    auto map=ReadAt<HashMap<int32_t,uint8_t*>*>(data,0x10);
-    if(!Readable(map,sizeof(HashMap<int32_t,uint8_t*>))) return fail("no shroud map");
-    auto entry=map->try_get(-1);
-    if(!entry || !Readable(*entry,0x48)) return fail("no shroud grid");
-    auto grid=*entry;
+    uint8_t* owner{}; uint8_t* data{}; ShroudMap* map{}; uint8_t* found{}; uint8_t grid[0x48];
+    if(!level || !TryAt(level,0xB8,owner)) return fail("no client level");
+    if(!TryAt(owner,0x48,data)) return fail("no shroud owner");
+    if(!TryAt(data,0x10,map)) return fail("no shroud data");
+    if(!map || !FindShroudGrid(map,-1,found)) return fail("no shroud map");
+    if(!TryCopy(found,grid,sizeof(grid))) return fail("no shroud grid");
     auto scale=ReadAt<float>(grid,0x0C); auto cells=ReadAt<uint8_t*>(grid,0x10);
     auto size=ReadAt<uint64_t>(grid,0x18);
     auto width=ReadAt<int32_t>(grid,0x20), height=ReadAt<int32_t>(grid,0x24);
     auto stride=ReadAt<int32_t>(grid,0x38);
     if(!(scale>0) || width<=0 || height<=0 || stride<=0 || stride>16
-        || size!=(uint64_t)width*height*stride || size>(64ull<<20) || !Readable(cells,size))
+        || size!=(uint64_t)width*height*stride || size>(64ull<<20))
         return fail("unexpected shroud layout");
     STDString packed; packed.resize((size_t)width*height);
-    for(size_t i=0;i<packed.size();i++) packed[i]=(char)cells[i*stride];
+    if(!TryCopyCells(cells,packed.data(),packed.size(),stride)) return fail("shroud cells not readable");
     lua_createtable(L,0,9);
     lua::setfield(L,"Scale",scale);
     lua::setfield(L,"MinX",ReadAt<int32_t>(grid,0x28)); lua::setfield(L,"MinZ",ReadAt<int32_t>(grid,0x2C));
@@ -490,7 +501,8 @@ static bg3se::EoCLevel* EntityLevel(lua_State* L,void** view,uint64_t const* han
     auto preview=State::FromLua(L)->GetEntitySystemHelpers().GetSystem<ecl::spell_preview::PreviewSystem>();
     if(!preview) { *reason="no spell preview system"; return nullptr; }
     auto buckets=(uint8_t const*)preview->LevelManager+offsetof(bg3se::LevelManager,Levels);
-    if(!preview->LevelManager||!Readable(buckets,4)||*reinterpret_cast<uint32_t const*>(buckets)==0) { *reason="level table is empty"; return nullptr; }
+    uint32_t bucketCount{};
+    if(!preview->LevelManager||!TryAt(buckets,0,bucketCount)||bucketCount==0) { *reason="level table is empty"; return nullptr; }
     using LevelProc=bg3se::EoCLevel* (void* view,uint64_t const* entity,void* levelManager);
     auto level=((LevelProc*)GetStaticSymbols().ecl__GetEntityLevel)(view,handle,preview->LevelManager);
     if(!level) *reason=notFound;
